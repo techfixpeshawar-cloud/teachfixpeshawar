@@ -23,7 +23,7 @@ interface CustomerInquiryModalProps {
 export function CustomerInquiryModal({
   isOpen,
   onClose,
-  whatsappNumber = '923275226107',
+  whatsappNumber = '923275526107',
   recipientEmail = 'techfixpeshawar@gmail.com'
 }: CustomerInquiryModalProps) {
   const [fullName, setFullName] = useState('');

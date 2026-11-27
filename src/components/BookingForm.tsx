@@ -37,6 +37,11 @@ export function BookingForm({
   initialProblem,
   onSuccessSubmitted
 }: BookingFormProps) {
+  // Only complete services can be booked — this stops a blank "()" option
+  // appearing in the dropdown if a blank or half-saved service exists.
+  const bookableServices = services.filter(
+    (s) => s.title?.trim() && s.priceStarting?.trim(),
+  );
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [phone, setPhone] = useState('');
@@ -45,7 +50,7 @@ export function BookingForm({
   const [customArea, setCustomArea] = useState('');
   const [deviceType, setDeviceType] = useState<'Laptop' | 'Desktop' | 'Other'>('Laptop');
   const [computerBrandModel, setComputerBrandModel] = useState('');
-  const [serviceRequired, setServiceRequired] = useState(initialService || services[0]?.title || 'Windows Installation & Setup');
+  const [serviceRequired, setServiceRequired] = useState(initialService || bookableServices[0]?.title || 'Windows Installation & Setup');
   const [problemDescription, setProblemDescription] = useState(initialProblem || '');
   const [preferredDate, setPreferredDate] = useState(new Date().toISOString().split('T')[0]);
   const [preferredTime, setPreferredTime] = useState('Morning (10:00 AM – 1:00 PM)');
@@ -430,7 +435,7 @@ export function BookingForm({
                   onChange={(e) => setServiceRequired(e.target.value)}
                   className="w-full rounded-xl skeuo-input px-4 py-2.5 text-sm text-white"
                 >
-                  {services.map((s) => (
+                  {bookableServices.map((s) => (
                     <option key={s.id} value={s.title} className="bg-slate-900 text-white">
                       {s.title} ({s.priceStarting})
                     </option>

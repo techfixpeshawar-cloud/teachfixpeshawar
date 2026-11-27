@@ -231,7 +231,7 @@ export function ContactSection({ settings, serviceAreas, onOpenBooking }: Contac
                 {settings.businessHours}
               </div>
               <p className="text-xs text-slate-300 mt-2 font-mono">
-                Visit fee from {settings.visitFeeStarting}.
+                Visit fee: {settings.visitFeeStarting}.
               </p>
             </div>
 

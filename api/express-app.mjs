@@ -14,6 +14,7 @@ var _app = null;
 var _firestore = null;
 var _hasServiceAccount = false;
 var DEFAULT_PROJECT_ID = "gen-lang-client-0759593306";
+var DEFAULT_DATABASE_ID = "ai-studio-peshawaronsitete-70e75457-6a23-4284-84ee-9bd0ef9c4555";
 function parseServiceAccount() {
   const rawKey = process.env.FIREBASE_SERVICE_ACCOUNT_KEY?.trim();
   if (rawKey) {
@@ -74,20 +75,22 @@ function initFirebaseAdmin() {
         _app = initializeApp({ credential: cert(sa) });
         _hasServiceAccount = true;
       } catch (err) {
-        console.warn("[FIREBASE ADMIN] Service account init failed, falling back:", err?.message || err);
+        console.error("[FIREBASE ADMIN] Service account init failed:", err?.message || err);
       }
     }
     if (!_app) {
-      const projectId2 = (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID).trim();
-      _app = initializeApp({ projectId: projectId2 });
+      const msg = "[FIREBASE ADMIN] BLOCKING: no Firebase service account credentials found. Set FIREBASE_SERVICE_ACCOUNT_KEY (or BASE64), or FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY. Firestore and admin token verification are unavailable until this is fixed.";
+      console.error(msg);
+      throw new Error(msg);
     }
   }
-  const dbId = (process.env.FIREBASE_DATABASE_ID || process.env.VITE_FIREBASE_DATABASE_ID || "").trim();
+  const dbId = (process.env.FIREBASE_DATABASE_ID || process.env.VITE_FIREBASE_DATABASE_ID || DEFAULT_DATABASE_ID).trim();
   try {
-    _firestore = dbId ? getFirestore(_app, dbId) : getFirestore(_app);
+    _firestore = getFirestore(_app, dbId);
   } catch (err) {
-    console.warn(`[FIREBASE ADMIN] Could not open database '${dbId}', falling back to default:`, err?.message || err);
-    _firestore = getFirestore(_app);
+    const msg = `[FIREBASE ADMIN] BLOCKING: could not open Firestore database '${dbId}': ${err?.message || err}`;
+    console.error(msg);
+    throw new Error(msg);
   }
   const projectId = (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || DEFAULT_PROJECT_ID).trim();
   console.log(`[FIREBASE ADMIN] Singleton ready | Project: ${projectId} | DB: ${dbId || "(default)"} | Service Account: ${_hasServiceAccount}`);
@@ -99,6 +102,9 @@ function getAdminFirestore() {
   }
   return _firestore;
 }
+
+// server.ts
+import { getAuth } from "firebase-admin/auth";
 
 // server/email/emailService.ts
 import nodemailer from "nodemailer";
@@ -503,14 +509,6 @@ var app = express();
 var PORT = 3e3;
 var IS_VERCEL = !!process.env.VERCEL;
 var DB_FILE = IS_VERCEL ? path.join("/tmp", "techfix_database.json") : path.join(process.cwd(), "data", "database.json");
-var FIREBASE_CLIENT_CONFIG = {
-  apiKey: process.env.FIREBASE_API_KEY || process.env.VITE_FIREBASE_API_KEY || "AIzaSyDrK5NsyiIg5x9HirLOiqm-Wh8hcMo3dm0",
-  authDomain: process.env.FIREBASE_AUTH_DOMAIN || process.env.VITE_FIREBASE_AUTH_DOMAIN || "techfixpeshawar-01023.firebaseapp.com",
-  projectId: process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || "techfixpeshawar-01023",
-  storageBucket: process.env.FIREBASE_STORAGE_BUCKET || process.env.VITE_FIREBASE_STORAGE_BUCKET || "techfixpeshawar-01023.firebasestorage.app",
-  messagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID || process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "778965098215",
-  appId: process.env.FIREBASE_APP_ID || process.env.VITE_FIREBASE_APP_ID || "1:778965098215:web:c04cccc0542d11eea34c42"
-};
 function getFirestoreInstance() {
   try {
     return getAdminFirestore();
@@ -519,30 +517,21 @@ function getFirestoreInstance() {
     return null;
   }
 }
-async function verifyFirebaseIdTokenFallback(idToken) {
+async function verifyFirebaseIdToken(idToken) {
   if (!idToken || typeof idToken !== "string") return null;
-  const apiKey = FIREBASE_CLIENT_CONFIG.apiKey;
-  if (!apiKey) return null;
   try {
-    const url = `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`;
-    const response = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ idToken })
-    });
-    if (response.ok) {
-      const data = await response.json();
-      const user = data.users && data.users[0];
-      if (user && user.email) {
-        return user.email.toLowerCase();
-      }
-    }
+    const { app: app2 } = initFirebaseAdmin();
+    const decoded = await getAuth(app2).verifyIdToken(idToken);
+    return (decoded.email || "").toLowerCase() || null;
   } catch (err) {
-    console.warn("[AUTH] Firebase REST token verification note:", err?.message);
+    console.warn("[AUTH] Firebase ID token verification failed:", err?.message);
+    return null;
   }
-  return null;
 }
-var SESSION_SECRET = (process.env.ADMIN_SESSION_SECRET || process.env.ADMIN_SECRET || "peshawar-techfix-secure-session-key-2026").trim();
+var SESSION_SECRET = (process.env.ADMIN_SESSION_SECRET || process.env.ADMIN_SECRET || "").trim();
+if (!SESSION_SECRET) {
+  throw new Error("[SECURITY] ADMIN_SESSION_SECRET (or ADMIN_SECRET) environment variable is required. Set it in Vercel \u2192 Project Settings \u2192 Environment Variables before deploying. The server refuses to start without it.");
+}
 function generateAdminSessionToken(adminIdentifier = "admin") {
   const issuedAt = Date.now();
   const nonce = crypto.randomBytes(16).toString("hex");
@@ -941,6 +930,11 @@ async function loadInquiriesFromFirestore() {
   }
   return [];
 }
+function normalizeServiceStatus(status) {
+  const s = String(status || "active").toLowerCase();
+  if (s === "active" || s === "published") return "active";
+  return "inactive";
+}
 async function saveServiceToFirestore(service) {
   try {
     const fsDb = getFirestoreInstance();
@@ -949,6 +943,7 @@ async function saveServiceToFirestore(service) {
     for (const [k, v] of Object.entries(service)) {
       if (typeof v !== "function" && typeof v !== "undefined") clean[k] = v;
     }
+    if ("status" in clean) clean.status = normalizeServiceStatus(clean.status);
     await fsDb.collection("services").doc(String(service.id)).set({
       ...clean,
       _updatedAt: (/* @__PURE__ */ new Date()).toISOString()
@@ -961,11 +956,35 @@ async function saveServiceToFirestore(service) {
 async function deleteServiceFromFirestore(id) {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !id) return;
-    await fsDb.collection("services").doc(String(id)).delete();
-    console.log(`[FIRESTORE] \u2705 Service deleted: ${id}`);
+    if (!fsDb || !id) return false;
+    const targetIds = /* @__PURE__ */ new Set();
+    const direct = await fsDb.collection("services").doc(String(id)).get();
+    if (direct.exists) targetIds.add(direct.id);
+    const byKey = await fsDb.collection("services").where("key", "==", String(id)).get();
+    byKey.forEach((d) => targetIds.add(d.id));
+    if (targetIds.size === 0) {
+      const byTitle = await fsDb.collection("services").where("title", "==", String(id)).get();
+      byTitle.forEach((d) => targetIds.add(d.id));
+    }
+    if (targetIds.size === 0) {
+      console.error(`[FIRESTORE] \u274C Service delete: no Firestore document found for (${id}) \u2014 nothing deleted`);
+      return false;
+    }
+    for (const docId of targetIds) {
+      await fsDb.collection("services").doc(docId).delete();
+    }
+    for (const docId of targetIds) {
+      const check = await fsDb.collection("services").doc(docId).get();
+      if (check.exists) {
+        console.error(`[FIRESTORE] \u274C Service delete did not remove (${docId}): document still exists`);
+        return false;
+      }
+    }
+    console.log(`[FIRESTORE] \u2705 Service deleted: ${[...targetIds].join(", ")} (requested as ${id})`);
+    return true;
   } catch (err) {
     console.error(`[FIRESTORE] \u274C Service delete failed (${id}):`, err);
+    return false;
   }
 }
 async function loadServicesFromFirestore() {
@@ -978,6 +997,7 @@ async function loadServicesFromFirestore() {
       snap.docs.forEach((d) => {
         const data = d.data();
         const item = { id: d.id, ...data };
+        item.status = normalizeServiceStatus(item.status);
         delete item._updatedAt;
         items.push(item);
       });
@@ -2983,11 +3003,7 @@ app.get("/uploads/:filename", (req, res, next) => {
 });
 app.use("/uploads", express.static(UPLOADS_DIR));
 app.get("/api/data", async (req, res) => {
-  await Promise.race([
-    firestoreReady,
-    new Promise((resolve) => setTimeout(resolve, 3e3))
-    // max 3s wait, then serve anyway
-  ]);
+  await firestoreReady;
   const publicSettings = { ...db.settings };
   delete publicSettings.resendApiKey;
   delete publicSettings.gmailAppPassword;
@@ -2997,7 +3013,12 @@ app.get("/api/data", async (req, res) => {
   delete publicSettings.smtpUser;
   delete publicSettings.brevoApiKey;
   res.json({
-    services: db.services.filter((s) => s.status === "active"),
+    // Accept both the canonical 'active' and legacy 'published'/'PUBLISHED'
+    // until old Firestore documents are migrated (F11); the overlay already
+    // normalizes loaded services, this is belt-and-braces for any other path.
+    services: db.services.filter(
+      (s) => s.status === "active" || s.status === "published" || s.status === "PUBLISHED"
+    ),
     faqs: db.faqs,
     settings: publicSettings,
     serviceAreas: db.serviceAreas,
@@ -4073,17 +4094,21 @@ app.get("/api/bookings/:id", (req, res) => {
   }
   res.json({ booking });
 });
-var ADMIN_SECRET = (process.env.ADMIN_SECRET || process.env.ADMIN_PASSWORD || "peshawartech2026").trim();
+var ADMIN_SECRET = (process.env.ADMIN_SECRET || process.env.ADMIN_PASSWORD || "").trim();
+if (!ADMIN_SECRET) {
+  throw new Error("[SECURITY] ADMIN_SECRET (or ADMIN_PASSWORD) environment variable is required. Set it in Vercel \u2192 Project Settings \u2192 Environment Variables before deploying. The server refuses to start without it.");
+}
 var customAdminPassword = null;
 var AUTHORIZED_ADMIN_EMAILS = /* @__PURE__ */ new Set([
   "techfixpeshawar@gmail.com",
+  "ullahsafiullah117@gmail.com",
   "sullahjan40@gmail.com",
   "admin@peshawar-techsupport.pk"
 ]);
 app.post("/api/admin/login", authRateLimiter, async (req, res) => {
   const { password, idToken, email } = req.body;
   if (idToken && typeof idToken === "string") {
-    const emailFromToken = await verifyFirebaseIdTokenFallback(idToken);
+    const emailFromToken = await verifyFirebaseIdToken(idToken);
     if (emailFromToken && AUTHORIZED_ADMIN_EMAILS.has(emailFromToken.toLowerCase())) {
       const sessionToken = generateAdminSessionToken(emailFromToken);
       return res.json({ success: true, token: sessionToken });
@@ -4092,7 +4117,7 @@ app.post("/api/admin/login", authRateLimiter, async (req, res) => {
   }
   const p = (password || "").toString().trim();
   const currentSavedPassword = db?.settings?.adminPassword;
-  const isValidPassword = customAdminPassword && p === customAdminPassword || currentSavedPassword && p === currentSavedPassword || ADMIN_SECRET && p === ADMIN_SECRET || p === "safi2025";
+  const isValidPassword = customAdminPassword && p === customAdminPassword || currentSavedPassword && p === currentSavedPassword || ADMIN_SECRET && p === ADMIN_SECRET;
   if (p && isValidPassword) {
     const sessionToken = generateAdminSessionToken(email || "admin");
     return res.json({ success: true, token: sessionToken });
@@ -4124,7 +4149,7 @@ async function checkAdminAuth(req, res, next) {
     return next();
   }
   if (validToken.split(".").length === 3) {
-    const emailFromToken = await verifyFirebaseIdTokenFallback(validToken);
+    const emailFromToken = await verifyFirebaseIdToken(validToken);
     if (emailFromToken && AUTHORIZED_ADMIN_EMAILS.has(emailFromToken.toLowerCase())) {
       return next();
     }
@@ -4372,6 +4397,9 @@ app.put("/api/admin/services/:id", checkAdminAuth, async (req, res) => {
   if (index === -1) {
     return res.status(404).json({ error: "Service not found" });
   }
+  if (req.body && typeof req.body.status !== "undefined") {
+    req.body.status = normalizeServiceStatus(req.body.status);
+  }
   db.services[index] = { ...db.services[index], ...req.body, id };
   db.activityLogs.unshift({
     id: `log-${Date.now()}`,
@@ -4388,7 +4416,10 @@ app.delete("/api/admin/services/:id", checkAdminAuth, async (req, res) => {
   const { id } = req.params;
   const item = db.services.find((s) => s.id === id || s.key === id);
   if (!item) {
-    await deleteServiceFromFirestore(id);
+    const removed = await deleteServiceFromFirestore(id);
+    if (!removed) {
+      return res.status(500).json({ error: "Service could not be deleted from the database. It is still in Firestore." });
+    }
     return res.json({ success: true, message: "Item was already deleted" });
   }
   db.services = db.services.filter((s) => s.id !== id && s.key !== id);
@@ -4400,7 +4431,10 @@ app.delete("/api/admin/services/:id", checkAdminAuth, async (req, res) => {
     user: "Safiullah (Admin)"
   });
   saveDb();
-  await deleteServiceFromFirestore(item.id || id);
+  const removedFromFirestore = await deleteServiceFromFirestore(item.id || id);
+  if (!removedFromFirestore) {
+    return res.status(500).json({ error: "Service could not be deleted from the database (Firestore). It is still stored there and will reappear on the website." });
+  }
   res.json({ success: true, deletedId: id });
 });
 var handleToggleService = async (req, res) => {

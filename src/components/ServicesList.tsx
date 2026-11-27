@@ -21,6 +21,11 @@ interface ServicesListProps {
 }
 
 export function ServicesList({ services, onBookService, onViewDeepDive }: ServicesListProps) {
+  // Never render a blank or half-saved service card, even if one slips
+  // through from the database (blank title, no description or no price).
+  const visibleServices = services.filter(
+    (s) => s.title?.trim() && s.shortDesc?.trim() && s.priceStarting?.trim(),
+  );
   // Map icon strings to Lucide components
   const getIcon = (iconName: string) => {
     switch (iconName) {
@@ -65,7 +70,7 @@ export function ServicesList({ services, onBookService, onViewDeepDive }: Servic
 
         {/* Services Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {services.map((service) => {
+          {visibleServices.map((service) => {
             const Icon = getIcon(service.icon);
             return (
               <div

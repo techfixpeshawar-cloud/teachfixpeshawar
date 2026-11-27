@@ -8,7 +8,6 @@ import {
 import { 
   onAuthStateChanged, 
   signInWithEmailAndPassword, 
-  createUserWithEmailAndPassword, 
   signOut,
   User 
 } from 'firebase/auth';
@@ -89,6 +88,7 @@ export const AdminProtectedRoute: React.FC<AdminProtectedRouteProps> = ({
         const emailLower = (user.email || '').toLowerCase().trim();
         const isAuthorizedEmail = 
           emailLower === DEFAULT_ADMIN_EMAIL.toLowerCase() || 
+          emailLower === 'ullahsafiullah117@gmail.com' ||
           emailLower === 'sullahjan40@gmail.com' ||
           emailLower === 'admin@peshawar-techsupport.pk';
 
@@ -220,25 +220,14 @@ export const AdminProtectedRoute: React.FC<AdminProtectedRouteProps> = ({
       console.warn('Server login attempt note:', serverErr);
     }
 
-    // Strategy 2: Attempt Firebase Auth directly
+    // Strategy 2: Attempt Firebase Auth directly.
+    // NOTE (F9 security fix): a failed sign-in must simply fail. There is no
+    // auto-create fallback here — creating a Firebase Auth admin account with
+    // whatever password a visitor just typed would hand them an admin login.
+    // The admin Firebase Auth user must already exist (created by the owner
+    // in Firebase Console → Authentication).
     try {
-      let userCred;
-      try {
-        userCred = await signInWithEmailAndPassword(auth, trimmedEmail, trimmedPass);
-      } catch (err: any) {
-        if (
-          (err.code === 'auth/user-not-found' || err.code === 'auth/invalid-credential') &&
-          (trimmedEmail === DEFAULT_ADMIN_EMAIL.toLowerCase() || trimmedEmail === 'sullahjan40@gmail.com')
-        ) {
-          try {
-            userCred = await createUserWithEmailAndPassword(auth, trimmedEmail, trimmedPass);
-          } catch {
-            throw err;
-          }
-        } else {
-          throw err;
-        }
-      }
+      const userCred = await signInWithEmailAndPassword(auth, trimmedEmail, trimmedPass);
 
       if (userCred?.user) {
         setCurrentUser(userCred.user);

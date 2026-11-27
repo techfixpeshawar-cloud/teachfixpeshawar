@@ -174,7 +174,7 @@ Your scheduled appointment is confirmed! Our technician will arrive at:
 *DIAGNOSED PROBLEM / JOB NOTES:*
 ${jobNotes}
 ----------------------------------------
-📞 Call / WhatsApp: +92 327 5226107
+📞 Call / WhatsApp: +92 327 5526107
 TechFix Peshawar • Doorstep Computer Repair & Troubleshooting`;
 }
 

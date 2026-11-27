@@ -93,11 +93,11 @@ function AppShell({ children }: { children: React.ReactNode }) {
 // ─── Individual page wrappers — each pulls what it needs from DataContext ─────
 
 function HomePageWrapper() {
-  const { settings, services, problemCategories, navigate } = useData();
+  const { settings, activeServices, problemCategories, navigate } = useData();
   return (
     <HomePage
       settings={settings}
-      services={services}
+      services={activeServices}
       problemCategories={problemCategories}
       onNavigate={navigate}
     />
@@ -105,8 +105,8 @@ function HomePageWrapper() {
 }
 
 function ServicesPageWrapper() {
-  const { services, settings, navigate } = useData();
-  return <ServicesPage services={services} settings={settings} onNavigate={navigate} />;
+  const { activeServices, settings, navigate } = useData();
+  return <ServicesPage services={activeServices} settings={settings} onNavigate={navigate} />;
 }
 
 function HowItWorksPageWrapper() {
@@ -151,11 +151,11 @@ function FAQPageWrapper() {
 }
 
 function ContactPageWrapper() {
-  const { settings, services, serviceAreas, navigate } = useData();
+  const { settings, activeServices, serviceAreas, navigate } = useData();
   return (
     <ContactPage
       settings={settings}
-      services={services}
+      services={activeServices}
       serviceAreas={serviceAreas}
       onNavigate={navigate}
     />

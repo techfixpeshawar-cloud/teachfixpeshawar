@@ -8,6 +8,11 @@ let _hasServiceAccount = false;
 // Fallback project ID if not specified in environment
 const DEFAULT_PROJECT_ID = 'gen-lang-client-0759593306';
 
+// Fallback Firestore database ID — the data lives in this NAMED database,
+// not in `(default)`. Same value as functions/index.ts and firebase.json.
+// (The old fallback was '' which silently opened the wrong database.)
+const DEFAULT_DATABASE_ID = 'ai-studio-peshawaronsitete-70e75457-6a23-4284-84ee-9bd0ef9c4555';
+
 /**
  * Safely parses Firebase Service Account credentials from various environment variable formats:
  * 1. FIREBASE_SERVICE_ACCOUNT_KEY (raw JSON or escaped JSON string)
@@ -95,32 +100,43 @@ export function initFirebaseAdmin(): { app: App; db: Firestore } {
         _app = initializeApp({ credential: cert(sa) });
         _hasServiceAccount = true;
       } catch (err: any) {
-        console.warn('[FIREBASE ADMIN] Service account init failed, falling back:', err?.message || err);
+        console.error('[FIREBASE ADMIN] Service account init failed:', err?.message || err);
       }
     }
 
     if (!_app) {
-      const projectId = (
-        process.env.FIREBASE_PROJECT_ID ||
-        process.env.VITE_FIREBASE_PROJECT_ID ||
-        DEFAULT_PROJECT_ID
-      ).trim();
-      _app = initializeApp({ projectId });
+      // FAIL LOUDLY instead of proceeding with a credential-less app:
+      // without a service account the Admin SDK cannot verify ID tokens or
+      // write to Firestore, and the old silent fallback made every Firestore
+      // call fail in confusing ways while the server kept running.
+      // Fix: set FIREBASE_SERVICE_ACCOUNT_KEY / FIREBASE_SERVICE_ACCOUNT_BASE64
+      // or FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY (+ FIREBASE_PROJECT_ID)
+      // in the environment (Vercel → Project Settings → Environment Variables).
+      const msg =
+        '[FIREBASE ADMIN] BLOCKING: no Firebase service account credentials found. ' +
+        'Set FIREBASE_SERVICE_ACCOUNT_KEY (or BASE64), or FIREBASE_CLIENT_EMAIL + FIREBASE_PRIVATE_KEY. ' +
+        'Firestore and admin token verification are unavailable until this is fixed.';
+      console.error(msg);
+      throw new Error(msg);
     }
   }
 
-  // Target named database if configured (e.g., ai-studio-peshawaronsitete-70e75457-6a23-4284-84ee-9bd0ef9c4555)
+  // Target the named database — default to the real database id, never
+  // silently fall back to `(default)` where the data does not live.
   const dbId = (
     process.env.FIREBASE_DATABASE_ID ||
     process.env.VITE_FIREBASE_DATABASE_ID ||
-    ''
+    DEFAULT_DATABASE_ID
   ).trim();
 
   try {
-    _firestore = dbId ? getFirestore(_app, dbId) : getFirestore(_app);
+    _firestore = getFirestore(_app, dbId);
   } catch (err: any) {
-    console.warn(`[FIREBASE ADMIN] Could not open database '${dbId}', falling back to default:`, err?.message || err);
-    _firestore = getFirestore(_app);
+    // Do NOT fall back to the `(default)` database: the data does not live
+    // there, so a silent fallback would read/write the wrong database.
+    const msg = `[FIREBASE ADMIN] BLOCKING: could not open Firestore database '${dbId}': ${err?.message || err}`;
+    console.error(msg);
+    throw new Error(msg);
   }
 
   const projectId = (

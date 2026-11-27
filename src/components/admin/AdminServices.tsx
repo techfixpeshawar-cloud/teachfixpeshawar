@@ -50,7 +50,8 @@ import {
   updateProblemCategories,
   updatePageStatus,
   updatePageSection,
-  uploadCustomServiceIcon
+  uploadCustomServiceIcon,
+  isServiceActiveStatus
 } from '../../utils/api';
 
 interface AdminServicesProps {
@@ -109,7 +110,7 @@ export function AdminServices({
   onNavigateToPage 
 }: AdminServicesProps) {
   const [subTab, setSubTab] = useState<'all' | 'add' | 'categories' | 'pricing'>(defaultSubTab as any);
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'PUBLISHED' | 'UNPUBLISHED' | 'DRAFT' | 'ARCHIVED'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'INACTIVE'>('ALL');
 
   // Page Status & Header Editing
   const pageStatus: ContentStatus = pageSections?.pageStatuses?.services || 'published';
@@ -134,7 +135,7 @@ export function AdminServices({
     turnaround: '45 – 60 mins',
     icon: 'Monitor',
     customIcon: '',
-    status: 'PUBLISHED',
+    status: 'active',
     workflow: ['1. Initial Diagnosis', '2. Customer Approval', '3. On-Site Solution', '4. Verification & Testing'],
     warningNote: '',
     diagnosticSteps: ['Visual & Hardware Check', 'Error Code Analysis', 'Performance Validation']
@@ -210,24 +211,26 @@ export function AdminServices({
     }
   };
 
-  // Toggle Active/Inactive
+  // Toggle Active/Inactive (canonical vocabulary, F11)
   const handleToggle = async (id: string) => {
     const targetService = services.find(s => s.id === id);
     if (!targetService) return;
 
-    const isCurrentlyActive = targetService.status === 'active' || targetService.status === 'published' || targetService.status === 'PUBLISHED';
-    const newStatus = isCurrentlyActive ? 'UNPUBLISHED' : 'PUBLISHED';
+    const isCurrentlyActive = isServiceActiveStatus(targetService.status);
+    const newStatus = isCurrentlyActive ? 'inactive' : 'active';
 
     try {
       await updateService(id, { status: newStatus as any });
-      showMsg(`Service marked as ${newStatus}`);
+      showMsg(`Service marked as ${newStatus === 'active' ? 'ACTIVE' : 'INACTIVE'}`);
       await onRefresh();
     } catch (err: any) {
       showMsg(err.message || "Failed to update status", 'error');
     }
   };
 
-  const handleSetStatus = async (id: string, newStatus: 'PUBLISHED' | 'UNPUBLISHED' | 'ARCHIVED' | 'DRAFT') => {
+  // Canonical vocabulary is active/inactive only (F11). Legacy values passed
+  // in from older UI code are normalized to active/inactive by updateService.
+  const handleSetStatus = async (id: string, newStatus: 'active' | 'inactive') => {
     try {
       await updateService(id, { status: newStatus as any });
       showMsg(`Service updated to ${newStatus}`);
@@ -264,7 +267,9 @@ export function AdminServices({
       setConfirmDeleteId(null);
       onRefresh();
     } catch (err: any) {
-      showMsg("Failed to delete service", 'error');
+      // Show the real reason — deleteService now throws instead of
+      // silently pretending the delete worked.
+      showMsg(err?.message || "Failed to delete service", 'error');
     }
   };
 
@@ -279,6 +284,20 @@ export function AdminServices({
     e.preventDefault();
     if (!formData.title?.trim()) {
       showMsg("Service title is required", 'error');
+      return;
+    }
+    // Block blank / half-saved services from ever reaching the live site:
+    // a service needs a real description, price and turnaround as well.
+    if (!formData.shortDesc?.trim()) {
+      showMsg("Service description is required — a service with no description will not be saved", 'error');
+      return;
+    }
+    if (!formData.priceStarting?.trim()) {
+      showMsg("Service price is required", 'error');
+      return;
+    }
+    if (!formData.turnaround?.trim()) {
+      showMsg("Service turnaround time is required", 'error');
       return;
     }
 
@@ -555,17 +574,15 @@ export function AdminServices({
       {/* 1. ALL SERVICES LIST */}
       {subTab === 'all' && (() => {
         const countAll = services.length;
-        const countPublished = services.filter(s => s.status === 'PUBLISHED' || s.status === 'published' || s.status === 'active').length;
-        const countUnpublished = services.filter(s => s.status === 'UNPUBLISHED' || s.status === 'unpublished' || s.status === 'inactive').length;
-        const countDraft = services.filter(s => s.status === 'DRAFT' || s.status === 'draft').length;
-        const countArchived = services.filter(s => s.status === 'ARCHIVED' || s.status === 'archived').length;
+        // Canonical vocabulary (F11): active/inactive only. isServiceActiveStatus
+        // also accepts legacy PUBLISHED/published values on old documents.
+        const countActive = services.filter(s => isServiceActiveStatus(s.status)).length;
+        const countInactive = services.filter(s => !isServiceActiveStatus(s.status)).length;
 
         const displayedServices = services.filter(s => {
           if (statusFilter === 'ALL') return true;
-          const st = (s.status || '').toUpperCase();
-          if (statusFilter === 'PUBLISHED') return st === 'PUBLISHED' || st === 'ACTIVE';
-          if (statusFilter === 'UNPUBLISHED') return st === 'UNPUBLISHED' || st === 'INACTIVE';
-          return st === statusFilter;
+          if (statusFilter === 'ACTIVE') return isServiceActiveStatus(s.status);
+          return !isServiceActiveStatus(s.status);
         });
 
         return (
@@ -586,47 +603,25 @@ export function AdminServices({
               </button>
               <button
                 type="button"
-                onClick={() => setStatusFilter('PUBLISHED')}
+                onClick={() => setStatusFilter('ACTIVE')}
                 className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                  statusFilter === 'PUBLISHED'
+                  statusFilter === 'ACTIVE'
                     ? 'bg-emerald-600 text-white'
                     : 'bg-slate-900 text-emerald-400 hover:bg-emerald-950/40 border border-slate-800'
                 }`}
               >
-                Published ({countPublished})
+                Active ({countActive})
               </button>
               <button
                 type="button"
-                onClick={() => setStatusFilter('UNPUBLISHED')}
+                onClick={() => setStatusFilter('INACTIVE')}
                 className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                  statusFilter === 'UNPUBLISHED'
+                  statusFilter === 'INACTIVE'
                     ? 'bg-amber-600 text-white'
                     : 'bg-slate-900 text-amber-400 hover:bg-amber-950/40 border border-slate-800'
                 }`}
               >
-                Unpublished ({countUnpublished})
-              </button>
-              <button
-                type="button"
-                onClick={() => setStatusFilter('DRAFT')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                  statusFilter === 'DRAFT'
-                    ? 'bg-blue-600 text-white'
-                    : 'bg-slate-900 text-blue-400 hover:bg-blue-950/40 border border-slate-800'
-                }`}
-              >
-                Draft ({countDraft})
-              </button>
-              <button
-                type="button"
-                onClick={() => setStatusFilter('ARCHIVED')}
-                className={`px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors ${
-                  statusFilter === 'ARCHIVED'
-                    ? 'bg-purple-600 text-white'
-                    : 'bg-slate-900 text-purple-400 hover:bg-purple-950/40 border border-slate-800'
-                }`}
-              >
-                Archived ({countArchived})
+                Inactive ({countInactive})
               </button>
             </div>
 
@@ -638,9 +633,10 @@ export function AdminServices({
             ) : (
               <div className="grid grid-cols-1 gap-3">
                 {displayedServices.map((service, index) => {
-                  const isLive = service.status === 'PUBLISHED' || service.status === 'published' || service.status === 'active';
-                  const isUnpublished = service.status === 'UNPUBLISHED' || service.status === 'unpublished' || service.status === 'inactive';
-                  const isArchived = service.status === 'ARCHIVED' || service.status === 'archived';
+                  // Canonical vocabulary (F11): active/inactive only. The
+                  // helper also reads legacy PUBLISHED/published values on
+                  // old documents. There is no separate archived state.
+                  const isLive = isServiceActiveStatus(service.status);
 
                   return (
                     <div 
@@ -678,11 +674,9 @@ export function AdminServices({
                             <span className={`px-2 py-0.5 rounded text-[10px] font-mono font-semibold uppercase ${
                               isLive
                                 ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20' 
-                                : isArchived
-                                ? 'bg-purple-500/10 text-purple-400 border border-purple-500/20'
                                 : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                             }`}>
-                              {isLive ? 'PUBLISHED' : isArchived ? 'ARCHIVED' : isUnpublished ? 'UNPUBLISHED' : String(service.status || 'DRAFT').toUpperCase()}
+                              {isLive ? 'ACTIVE' : 'INACTIVE'}
                             </span>
                             <span className="px-2 py-0.5 rounded text-[10px] bg-slate-800 text-blue-400 font-mono">
                               {service.priceStarting}
@@ -704,29 +698,19 @@ export function AdminServices({
                       <div className="flex items-center gap-2 self-end md:self-center flex-wrap">
                         {isLive ? (
                           <button
-                            onClick={() => handleSetStatus(service.id, 'UNPUBLISHED')}
+                            onClick={() => handleSetStatus(service.id, 'inactive')}
                             className="px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30"
-                            title="Unpublish service"
+                            title="Deactivate service"
                           >
-                            Unpublish
+                            Deactivate
                           </button>
                         ) : (
                           <button
-                            onClick={() => handleSetStatus(service.id, 'PUBLISHED')}
+                            onClick={() => handleSetStatus(service.id, 'active')}
                             className="px-2.5 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors bg-emerald-600/20 text-emerald-400 border border-emerald-500/30 hover:bg-emerald-600/30"
-                            title="Publish service"
+                            title="Activate service"
                           >
-                            Publish
-                          </button>
-                        )}
-
-                        {!isArchived && (
-                          <button
-                            onClick={() => handleSetStatus(service.id, 'ARCHIVED')}
-                            className="px-2 py-1 rounded-lg text-xs font-semibold cursor-pointer transition-colors bg-slate-800 hover:bg-slate-700 text-slate-400 border border-slate-700"
-                            title="Archive service"
-                          >
-                            Archive
+                            Activate
                           </button>
                         )}
 
@@ -1013,9 +997,9 @@ export function AdminServices({
                     </td>
                     <td className="px-4 py-3">
                       <span className={`px-2 py-0.5 rounded text-[10px] font-mono ${
-                        (s.status === 'active' || s.status === 'published') ? 'bg-emerald-500/10 text-emerald-400' : 'bg-slate-800 text-slate-400'
+                        isServiceActiveStatus(s.status) ? 'bg-emerald-500/10 text-emerald-400' : 'bg-slate-800 text-slate-400'
                       }`}>
-                        {(s.status === 'active' || s.status === 'published') ? 'ACTIVE' : 'INACTIVE'}
+                        {isServiceActiveStatus(s.status) ? 'ACTIVE' : 'INACTIVE'}
                       </span>
                     </td>
                   </tr>

@@ -36,8 +36,17 @@ export function ServicesPage({ services, settings, pageSections, onNavigate }: S
   const pageSubtitle = pageMeta?.subtitle || "Professional computer diagnostics, clean operating system deployments, storage upgrades, and data recovery assistance delivered directly to your home, university hostel, or office in Peshawar.";
   const pageBadge = pageMeta?.badge || "ON-SITE SERVICE DIRECTORY";
 
-  // Filter out any inactive services
-  const publishedServices = services.filter((s) => s.status !== 'inactive');
+  // Show only complete, active services — hide blank, test and
+  // half-saved entries (no title, no description or no price).
+  // Statuses are normalized to the canonical active/inactive vocabulary
+  // in the DataContext onSnapshot listener (F11).
+  const publishedServices = services.filter(
+    (s) =>
+      s.status === 'active' &&
+      s.title?.trim() &&
+      s.shortDesc?.trim() &&
+      s.priceStarting?.trim(),
+  );
 
   const scrollToDeepDive = (serviceKey: string) => {
     const el = document.getElementById(serviceKey);

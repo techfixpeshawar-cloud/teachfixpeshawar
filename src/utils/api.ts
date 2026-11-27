@@ -32,6 +32,21 @@ import { extractCustomerEmail } from './emailNormalization';
 
 let adminTokenCache: string | null = null;
 
+// ─── Service status vocabulary (audit F11) ───────────────────────────────────
+// Canonical statuses are 'active' | 'inactive'. Older Firestore documents may
+// still carry 'PUBLISHED'/'published'/'UNPUBLISHED'/'ARCHIVED' etc. —
+// normalize them at every read/write boundary so the rest of the app only
+// ever sees the canonical values.
+export function normalizeServiceStatus(status: any): 'active' | 'inactive' {
+  const s = String(status || 'active').toLowerCase();
+  if (s === 'active' || s === 'published') return 'active';
+  return 'inactive';
+}
+
+export function isServiceActiveStatus(status: any): boolean {
+  return normalizeServiceStatus(status) === 'active';
+}
+
 export function getCachedAdminToken(): string {
   if (!adminTokenCache) {
     adminTokenCache = localStorage.getItem('techfix_admin_token') || '';
@@ -452,20 +467,13 @@ export async function updateAdminPassword(newPassword: string): Promise<{ succes
     throw new Error('Password must be at least 4 characters long.');
   }
 
-  // Save to client storage (ONLY this password will be accepted from now on)
-  localStorage.setItem('techfix_custom_admin_password', clean);
-
-  // Sync password to Firestore site_config so it persists everywhere
-  try {
-    await setDoc(doc(db, 'settings', 'site_config'), {
-      adminPassword: clean,
-      updatedAt: new Date().toISOString()
-    }, { merge: true });
-  } catch (e) {
-    console.warn('Firestore admin password save note:', e);
-  }
-
-  // Sync to server API non-blockingly if available
+  // SECURITY: the password is changed ONLY through the server endpoint
+  // (/api/admin/change-password, which stores it server-side). It must never
+  // be written to Firestore `settings/site_config` — that document is read by
+  // every public visitor (fetchInitialData / DataContext settings listener),
+  // so the old code published the admin password to the whole internet.
+  // The old localStorage copy (`techfix_custom_admin_password`) was never
+  // read anywhere, so it is not written either.
   const token = getCachedAdminToken();
   try {
     await fetch('/api/admin/change-password', {
@@ -744,6 +752,11 @@ export async function createService(service: Partial<ServiceItem>): Promise<{ su
 
 export async function updateService(id: string, updates: Partial<ServiceItem>): Promise<{ success: boolean; service: ServiceItem }> {
   const token = getCachedAdminToken();
+  // Canonical status vocabulary (F11): normalize any legacy value
+  // (PUBLISHED/UNPUBLISHED/ARCHIVED/…) to active/inactive before writing.
+  if (typeof updates.status !== 'undefined') {
+    updates = { ...updates, status: normalizeServiceStatus(updates.status) };
+  }
   try {
     await fetch(`/api/admin/services/${id}`, {
       method: 'PUT',
@@ -766,28 +779,20 @@ export async function updateService(id: string, updates: Partial<ServiceItem>): 
         updatedAt: new Date().toISOString()
       });
     } else {
-      finalService = {
-        id,
-        key: id,
-        title: updates.title || 'Service',
-        shortDesc: updates.shortDesc || '',
-        fullDesc: updates.fullDesc || '',
-        priceStarting: updates.priceStarting || 'Rs. 500',
-        turnaround: updates.turnaround || '30 - 60 Mins',
-        icon: updates.icon || 'Wrench',
-        status: updates.status || 'active',
-        order: 1,
-        ...updates,
-        updatedAt: new Date().toISOString()
-      };
-      await setDoc(sRef, finalService, { merge: true });
+      // Do NOT create a new document here. Previously this branch created a
+      // blank service titled "Service" (Rs. 500, 30-60 mins) with this id —
+      // that is how clicking Archive/Unpublish on CMD kept resurrecting a
+      // deleted "Service" card. If the document is not in Firestore, the
+      // admin row is pointing at the wrong id; fail loudly instead.
+      throw new Error(
+        `Service "${id}" was not found in the database, so its status was not changed. ` +
+        `It may exist under a different ID — delete or edit it directly in Firebase Console > Firestore > services.`
+      );
     }
-  } catch (fsErr) {
+  } catch (fsErr: any) {
+    if (fsErr?.message?.includes('was not found in the database')) throw fsErr;
     console.warn('Firestore service update note:', fsErr);
-    try {
-      const sRef = doc(db, 'services', id);
-      await setDoc(sRef, finalService, { merge: true });
-    } catch (e) {}
+    throw new Error(`Failed to update service: ${fsErr?.message || fsErr}`);
   }
 
   return {
@@ -798,19 +803,91 @@ export async function updateService(id: string, updates: Partial<ServiceItem>): 
 
 export async function deleteService(id: string): Promise<void> {
   const token = getCachedAdminToken();
+  const errors: string[] = [];
+
+  // 0. Resolve the REAL Firestore document id first. The id an admin row
+  // carries may be a seed id (e.g. 'srv-...') or a `key` while the document
+  // lives under a different Firestore id — deleting doc(id) blindly and
+  // then "verifying" doc(id) is how CMD survived: both the delete and the
+  // check missed the real document. Resolve by direct id, then by `key`,
+  // then by `title`. If nothing is found, throw instead of reporting success.
+  let realId: string | null = null;
   try {
-    await fetch(`/api/admin/services/${id}`, {
+    const direct = await getDoc(doc(db, 'services', id));
+    if (direct.exists()) {
+      realId = direct.id;
+    } else {
+      const byKey = await getDocs(query(collection(db, 'services'), where('key', '==', id)));
+      if (!byKey.empty) {
+        realId = byKey.docs[0].id;
+      } else {
+        const byTitle = await getDocs(query(collection(db, 'services'), where('title', '==', id)));
+        if (!byTitle.empty) realId = byTitle.docs[0].id;
+      }
+    }
+  } catch (resolveErr: any) {
+    throw new Error(
+      `Could not look up service "${id}" in the database: ${resolveErr?.message || resolveErr}. ` +
+      `Do not assume it is deleted; check the Services list again.`
+    );
+  }
+  if (!realId) {
+    throw new Error(
+      `Service "${id}" was not found in the database (no document with that id, key or title), ` +
+      `so nothing was deleted. It may already be gone — refresh the Services list — or it may ` +
+      `exist under a different ID; delete it directly in Firebase Console > Firestore > services.`
+    );
+  }
+
+  // 1. Ask the server to delete it (removes it from the server copy + Firestore).
+  // Previously this response was never checked, so a 401/500 looked like success.
+  try {
+    const res = await fetch(`/api/admin/services/${realId}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` }
     });
-  } catch (err) {
-    console.warn('Backend deleteService note:', err);
+    if (!res.ok) {
+      let detail = '';
+      try {
+        const data = await res.json();
+        detail = data?.error || data?.message || '';
+      } catch { /* ignore parse errors */ }
+      errors.push(`Server delete failed (${res.status}${detail ? ': ' + detail : ''})`);
+    }
+  } catch (err: any) {
+    errors.push(`Server delete request failed: ${err?.message || err}`);
   }
 
+  // 2. Delete the Firestore document directly as well (using the resolved id).
   try {
-    await deleteDoc(doc(db, 'services', id));
-  } catch (fsErr) {
-    console.warn('Firestore service delete note:', fsErr);
+    await deleteDoc(doc(db, 'services', realId));
+  } catch (fsErr: any) {
+    errors.push(`Firestore delete failed: ${fsErr?.message || fsErr}`);
+  }
+
+  // 3. Verify the document is actually gone. This is the key fix: never
+  // report success while the document still exists, or it comes straight
+  // back on the website on the next load (Firestore is authoritative).
+  let stillExists = false;
+  try {
+    const snap = await getDoc(doc(db, 'services', realId));
+    stillExists = snap.exists();
+  } catch (verifyErr: any) {
+    throw new Error(
+      `Could not verify the delete of "${id}": ${verifyErr?.message || verifyErr}` +
+      (errors.length ? ` — ${errors.join('; ')}` : '') +
+      `. Do not assume it is deleted; check the Services list again.`
+    );
+  }
+  if (stillExists) {
+    throw new Error(
+      `Delete did not remove the service from the database` +
+      (errors.length ? ` — ${errors.join('; ')}` : ` — the Firestore document is still there`) +
+      `. It will keep showing on the website. Delete it directly in Firebase Console > Firestore > services, or check the server logs.`
+    );
+  }
+  if (errors.length) {
+    console.warn('deleteService: Firestore delete succeeded, but the server delete reported:', errors.join('; '));
   }
 }
 
@@ -824,8 +901,8 @@ export async function toggleServiceStatus(id: string, currentStatus?: string): P
     const sSnap = await getDoc(sDocRef);
     if (sSnap.exists()) {
       const existing = sSnap.data();
-      const cur = currentStatus || existing.status || 'active';
-      newStatus = (cur === 'active' || cur === 'published') ? 'inactive' : 'active';
+      const cur = normalizeServiceStatus(currentStatus || existing.status || 'active');
+      newStatus = cur === 'active' ? 'inactive' : 'active';
       serviceData = {
         ...existing,
         id,
@@ -837,29 +914,16 @@ export async function toggleServiceStatus(id: string, currentStatus?: string): P
         updatedAt: new Date().toISOString()
       });
     } else {
-      const cur = currentStatus || 'active';
-      newStatus = (cur === 'active' || cur === 'published') ? 'inactive' : 'active';
-      serviceData = {
-        id,
-        key: id,
-        title: 'Service',
-        shortDesc: '',
-        fullDesc: '',
-        priceStarting: 'Rs. 500',
-        turnaround: '30 - 60 Mins',
-        icon: 'Wrench',
-        status: newStatus,
-        order: 1,
-        updatedAt: new Date().toISOString()
-      };
-      await setDoc(sDocRef, serviceData, { merge: true });
+      // Do NOT create a blank "Service" document here — that is how a
+      // missing record kept coming back as a Rs. 500 "Service" card.
+      throw new Error(
+        `Service "${id}" was not found in the database, so its status was not changed.`
+      );
     }
-  } catch (fsErr) {
+  } catch (fsErr: any) {
+    if (fsErr?.message?.includes('was not found in the database')) throw fsErr;
     console.warn('Firestore toggleServiceStatus sync note:', fsErr);
-    try {
-      const sDocRef = doc(db, 'services', id);
-      await setDoc(sDocRef, serviceData, { merge: true });
-    } catch (e) {}
+    throw new Error(`Failed to change service status: ${fsErr?.message || fsErr}`);
   }
 
   // Also sync with server endpoint if backend server is running
@@ -892,15 +956,17 @@ export async function toggleServiceStatus(id: string, currentStatus?: string): P
 }
 
 export async function publishService(id: string): Promise<{ success: boolean; service: ServiceItem }> {
-  return updateService(id, { status: 'PUBLISHED' as any });
+  return updateService(id, { status: 'active' as any });
 }
 
 export async function unpublishService(id: string): Promise<{ success: boolean; service: ServiceItem }> {
-  return updateService(id, { status: 'UNPUBLISHED' as any });
+  return updateService(id, { status: 'inactive' as any });
 }
 
 export async function archiveService(id: string): Promise<{ success: boolean; service: ServiceItem }> {
-  return updateService(id, { status: 'ARCHIVED' as any });
+  // No separate 'archived' state in the canonical vocabulary (F11) —
+  // archiving a service now deactivates it (same as unpublish).
+  return updateService(id, { status: 'inactive' as any });
 }
 
 export async function reorderServices(serviceIds: string[]): Promise<any> {
@@ -1623,8 +1689,11 @@ export async function resetDefaults(): Promise<any> {
 
 // ----------------- LEADS & INQUIRIES API -----------------
 export async function fetchInquiries(): Promise<LeadInquiry[]> {
+  const token = getCachedAdminToken();
   try {
-    const res = await fetch('/api/inquiries');
+    const res = await fetch('/api/inquiries', {
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }
+    });
     if (res.ok) {
       const data = await res.json();
       return data.inquiries || [];
@@ -1639,17 +1708,25 @@ export async function resendInquiryEmail(id: string): Promise<{
   delivery?: any;
   message: string;
 }> {
+  const token = getCachedAdminToken();
   try {
-    await fetch(`/api/inquiries/${id}/resend-email`, { method: 'POST' });
+    await fetch(`/api/inquiries/${id}/resend-email`, {
+      method: 'POST',
+      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }
+    });
   } catch (e) {}
   return { success: true, message: 'Notification sent successfully' };
 }
 
 export async function updateInquiryStatus(id: string, status: string, notes?: string): Promise<{ success: boolean; inquiry: LeadInquiry }> {
+  const token = getCachedAdminToken();
   try {
     await fetch(`/api/inquiries/${id}`, {
       method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {})
+      },
       body: JSON.stringify({ status, notes })
     });
   } catch (e) {}

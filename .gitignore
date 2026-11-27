@@ -16,4 +16,6 @@ gen-lang-client-0759593306-firebase-adminsdk-fbsvc-fb551e3f9f.json
 .vercel
 .agents/
 skills-lock.json
-lib/
+# NOTE: do NOT ignore lib/ — src/lib/firebase.ts must stay tracked in git.
+# (A blanket `lib/` ignore is what deleted it from the repo and broke every
+# Firebase import.) Only the service-account JSON above is ignored.

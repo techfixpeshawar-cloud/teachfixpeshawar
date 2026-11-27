@@ -24,7 +24,7 @@ import {
   servicesCol,
   migrateMockDataToFirestore,
 } from '../lib/firebase';
-import { fetchInitialData, getCachedAdminToken, setCachedAdminToken, clearCachedAdminToken } from '../utils/api';
+import { fetchInitialData, getCachedAdminToken, setCachedAdminToken, clearCachedAdminToken, normalizeServiceStatus } from '../utils/api';
 import {
   fallbackProblemCategories,
   fallbackServiceAreas,
@@ -210,7 +210,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
             return merged;
           });
         }
-        if (data.services?.length) setServices(data.services);
+        // Services are NOT set here (F5): the Firestore onSnapshot listener
+        // below is the single source of truth for services. Setting them
+        // from /api/data as well caused a race — the REST copy (seed ids,
+        // stale statuses) overwrote the live Firestore state on every load.
         if (data.problemCategories?.length) setProblemCategories(data.problemCategories);
         if (data.serviceAreas?.length) setServiceAreas(data.serviceAreas);
         if (data.faqs?.length) setFaqs(data.faqs);
@@ -265,6 +268,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         const emailLower = (firebaseUser.email || '').toLowerCase().trim();
         const isAuthorizedEmail = 
           emailLower === 'techfixpeshawar@gmail.com' ||
+          emailLower === 'ullahsafiullah117@gmail.com' ||
           emailLower === 'sullahjan40@gmail.com' ||
           emailLower === 'admin@peshawar-techsupport.pk';
         const adminClaim = !!tokenResult.claims['admin'] || isAuthorizedEmail;
@@ -299,34 +303,37 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
     });
 
-    // Real-time services listener
+    // Real-time services listener — the SINGLE source of truth for services (F5).
     const unsubServices = onSnapshot(
       servicesCol,
       (snapshot) => {
-        if (!snapshot.empty) {
-          const liveServices: ServiceItem[] = [];
-          snapshot.forEach((docSnap) => {
-            const d = docSnap.data() as Record<string, unknown>;
-            liveServices.push({
-              id: docSnap.id,
-              key: (d['key'] as string) || docSnap.id,
-              title: (d['title'] as string) || '',
-              shortDesc: (d['shortDesc'] as string) || '',
-              fullDesc: (d['fullDesc'] as string) || '',
-              priceStarting: (d['priceStarting'] as string) || 'Contact for quote',
-              priceNote: d['priceNote'] as string | undefined,
-              turnaround: (d['turnaround'] as string) || '45 – 90 mins',
-              icon: (d['icon'] as string) || 'Wrench',
-              status: (d['status'] as ServiceItem['status']) || 'PUBLISHED',
-              order: typeof d['order'] === 'number' ? (d['order'] as number) : 99,
-              workflow: d['workflow'] as string[] | undefined,
-              warningNote: d['warningNote'] as string | undefined,
-              diagnosticSteps: d['diagnosticSteps'] as string[] | undefined,
-            });
+        // F12: always set services from the snapshot, even when it is empty.
+        // Previously an empty snapshot left the previous (possibly deleted)
+        // services in state, so a deleted service kept showing until reload.
+        const liveServices: ServiceItem[] = [];
+        snapshot.forEach((docSnap) => {
+          const d = docSnap.data() as Record<string, unknown>;
+          liveServices.push({
+            id: docSnap.id,
+            key: (d['key'] as string) || docSnap.id,
+            title: (d['title'] as string) || '',
+            shortDesc: (d['shortDesc'] as string) || '',
+            fullDesc: (d['fullDesc'] as string) || '',
+            priceStarting: (d['priceStarting'] as string) || 'Contact for quote',
+            priceNote: d['priceNote'] as string | undefined,
+            turnaround: (d['turnaround'] as string) || '45 – 90 mins',
+            icon: (d['icon'] as string) || 'Wrench',
+            // F11: normalize legacy statuses (PUBLISHED/published/…) to the
+            // canonical active/inactive vocabulary on read.
+            status: normalizeServiceStatus(d['status']),
+            order: typeof d['order'] === 'number' ? (d['order'] as number) : 99,
+            workflow: d['workflow'] as string[] | undefined,
+            warningNote: d['warningNote'] as string | undefined,
+            diagnosticSteps: d['diagnosticSteps'] as string[] | undefined,
           });
-          liveServices.sort((a, b) => a.order - b.order);
-          setServices(liveServices);
-        }
+        });
+        liveServices.sort((a, b) => a.order - b.order);
+        setServices(liveServices);
       },
       (err) => console.warn('[DataContext] Services snapshot error:', err),
     );
@@ -394,12 +401,19 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   // ── Derived state ───────────────────────────────────────────────────────────
 
+  // Public-facing services only: a service must be explicitly active
+  // (canonical vocabulary, F11 — statuses are normalized to active/inactive
+  // in the onSnapshot listener above) AND have a real title, description
+  // and price. This hides blank, test and half-saved entries (e.g. a card
+  // titled only "Service" with no description, or a completely blank card)
+  // from the website and the booking dropdown, even if such a record exists
+  // in Firestore.
   const activeServices = services.filter(
     (s) =>
-      s.status === 'PUBLISHED' ||
-      s.status === 'published' ||
-      s.status === 'active' ||
-      !['UNPUBLISHED', 'unpublished', 'DRAFT', 'ARCHIVED', 'inactive'].includes(s.status),
+      s.status === 'active' &&
+      s.title?.trim() &&
+      s.shortDesc?.trim() &&
+      s.priceStarting?.trim(),
   );
 
   // Expose current page name derived from location

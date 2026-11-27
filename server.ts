@@ -10,7 +10,8 @@ import crypto from 'crypto';
 import nodemailer from 'nodemailer';
 import { fileURLToPath } from 'url';
 // Official Firebase Admin SDK singleton for persistent, high-performance Vercel serverless durability
-import { getAdminFirestore } from './server/firebaseAdmin.ts';
+import { getAdminFirestore, initFirebaseAdmin } from './server/firebaseAdmin.ts';
+import { getAuth } from 'firebase-admin/auth';
 import {
   sendEmail as dispatchUnifiedEmail,
   testBothEmailProviders,
@@ -70,14 +71,6 @@ const DB_FILE = IS_VERCEL
 // Uses Google Cloud gRPC/HTTP with Service Account credentials.
 // Completely eliminates the 10-second client timeout and offline fallback.
 // ─────────────────────────────────────────────────────────────────
-const FIREBASE_CLIENT_CONFIG = {
-  apiKey:            process.env.FIREBASE_API_KEY            || process.env.VITE_FIREBASE_API_KEY            || "AIzaSyDrK5NsyiIg5x9HirLOiqm-Wh8hcMo3dm0",
-  authDomain:        process.env.FIREBASE_AUTH_DOMAIN        || process.env.VITE_FIREBASE_AUTH_DOMAIN        || "techfixpeshawar-01023.firebaseapp.com",
-  projectId:         process.env.FIREBASE_PROJECT_ID         || process.env.VITE_FIREBASE_PROJECT_ID         || "techfixpeshawar-01023",
-  storageBucket:     process.env.FIREBASE_STORAGE_BUCKET     || process.env.VITE_FIREBASE_STORAGE_BUCKET     || "techfixpeshawar-01023.firebasestorage.app",
-  messagingSenderId: process.env.FIREBASE_MESSAGING_SENDER_ID || process.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "778965098215",
-  appId:             process.env.FIREBASE_APP_ID             || process.env.VITE_FIREBASE_APP_ID             || "1:778965098215:web:c04cccc0542d11eea34c42",
-};
 
 function getFirestoreInstance() {
   try {
@@ -88,33 +81,39 @@ function getFirestoreInstance() {
   }
 }
 
-async function verifyFirebaseIdTokenFallback(idToken: string): Promise<string | null> {
+/**
+ * Verify a Firebase ID token with the Admin SDK and return the user's email.
+ * Replaces the old REST fallback (verifyFirebaseIdTokenFallback) which called
+ * the Identity Toolkit `accounts:lookup` endpoint with the web API key and
+ * the WRONG project's config (techfixpeshawar-01023). Admin SDK verification
+ * checks the token signature against the real project
+ * (gen-lang-client-0759593306) and needs no API key. Returns null when the
+ * token is invalid/expired or the Admin SDK has no service account — callers
+ * treat that as "not authenticated".
+ */
+async function verifyFirebaseIdToken(idToken: string): Promise<string | null> {
   if (!idToken || typeof idToken !== 'string') return null;
-  const apiKey = FIREBASE_CLIENT_CONFIG.apiKey;
-  if (!apiKey) return null;
 
   try {
-    const url = `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`;
-    const response = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ idToken })
-    });
-
-    if (response.ok) {
-      const data: any = await response.json();
-      const user = data.users && data.users[0];
-      if (user && user.email) {
-        return user.email.toLowerCase();
-      }
-    }
+    const { app } = initFirebaseAdmin();
+    const decoded = await getAuth(app).verifyIdToken(idToken);
+    return (decoded.email || '').toLowerCase() || null;
   } catch (err) {
-    console.warn('[AUTH] Firebase REST token verification note:', (err as any)?.message);
+    console.warn('[AUTH] Firebase ID token verification failed:', (err as any)?.message);
+    return null;
   }
-  return null;
 }
 
-const SESSION_SECRET = (process.env.ADMIN_SESSION_SECRET || process.env.ADMIN_SECRET || 'peshawar-techfix-secure-session-key-2026').trim();
+// F8 security fix: the HMAC session secret MUST come from the environment.
+// There is deliberately no literal fallback in source — anyone who can read
+// this repo could otherwise forge admin session tokens. Set
+// ADMIN_SESSION_SECRET (or ADMIN_SECRET) in Vercel → Project Settings →
+// Environment Variables (and in a local .env for development) before
+// deploying, or the server will refuse to start.
+const SESSION_SECRET = (process.env.ADMIN_SESSION_SECRET || process.env.ADMIN_SECRET || '').trim();
+if (!SESSION_SECRET) {
+  throw new Error('[SECURITY] ADMIN_SESSION_SECRET (or ADMIN_SECRET) environment variable is required. Set it in Vercel → Project Settings → Environment Variables before deploying. The server refuses to start without it.');
+}
 
 export function generateAdminSessionToken(adminIdentifier = 'admin'): string {
   const issuedAt = Date.now();
@@ -144,7 +143,10 @@ export function verifyAdminSessionToken(token: string): boolean {
 
     const [, issuedAtStr] = payload.split(':');
     const issuedAt = parseInt(issuedAtStr, 10);
-    const maxAgeMs = 7 * 24 * 60 * 60 * 1000; // 7 days session
+    // Sessions last 24 hours (was 7 days). Logout only deletes the token
+    // from the browser — there is no server-side revocation list — so a
+    // shorter lifetime limits how long a copied token stays usable.
+    const maxAgeMs = 24 * 60 * 60 * 1000; // 24 hours
     if (isNaN(issuedAt) || Date.now() - issuedAt > maxAgeMs || Date.now() < issuedAt - 60000) {
       return false;
     }
@@ -583,6 +585,16 @@ async function loadInquiriesFromFirestore(): Promise<any[]> {
 // ─────────────────────────────────────────────────────────────────
 // Services — Firestore Persistence
 // ─────────────────────────────────────────────────────────────────
+// Canonical service status vocabulary is 'active' | 'inactive' (audit F11).
+// Older documents may still carry 'PUBLISHED'/'published'/'UNPUBLISHED'/
+// 'ARCHIVED' etc. — normalize them on every read/write boundary so the rest
+// of the code only ever sees the canonical values.
+function normalizeServiceStatus(status: any): 'active' | 'inactive' {
+  const s = String(status || 'active').toLowerCase();
+  if (s === 'active' || s === 'published') return 'active';
+  return 'inactive';
+}
+
 async function saveServiceToFirestore(service: any): Promise<void> {
   try {
     const fsDb = getFirestoreInstance();
@@ -591,6 +603,8 @@ async function saveServiceToFirestore(service: any): Promise<void> {
     for (const [k, v] of Object.entries(service)) {
       if (typeof v !== 'function' && typeof v !== 'undefined') clean[k] = v;
     }
+    // Canonical status vocabulary (F11): never persist a legacy value.
+    if ('status' in clean) clean.status = normalizeServiceStatus(clean.status);
     await fsDb.collection('services').doc(String(service.id)).set({
       ...clean,
       _updatedAt: new Date().toISOString()
@@ -601,14 +615,49 @@ async function saveServiceToFirestore(service: any): Promise<void> {
   }
 }
 
-async function deleteServiceFromFirestore(id: string): Promise<void> {
+async function deleteServiceFromFirestore(id: string): Promise<boolean> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !id) return;
-    await fsDb.collection('services').doc(String(id)).delete();
-    console.log(`[FIRESTORE] ✅ Service deleted: ${id}`);
+    if (!fsDb || !id) return false;
+
+    // F6: resolve the REAL Firestore document id(s) before deleting. The id
+    // an admin row carries may be a seed id (e.g. 'srv-...') or a `key`
+    // while the Firestore document lives under a different id — deleting
+    // doc(id) blindly then "verifying" doc(id) is how CMD survived: the
+    // delete and the check both missed the real document. Resolve by direct
+    // id, then by `key`, then by `title`; delete every document found.
+    const targetIds = new Set<string>();
+    const direct = await fsDb.collection('services').doc(String(id)).get();
+    if (direct.exists) targetIds.add(direct.id);
+    const byKey = await fsDb.collection('services').where('key', '==', String(id)).get();
+    byKey.forEach((d: any) => targetIds.add(d.id));
+    if (targetIds.size === 0) {
+      const byTitle = await fsDb.collection('services').where('title', '==', String(id)).get();
+      byTitle.forEach((d: any) => targetIds.add(d.id));
+    }
+    if (targetIds.size === 0) {
+      console.error(`[FIRESTORE] ❌ Service delete: no Firestore document found for (${id}) — nothing deleted`);
+      return false;
+    }
+
+    for (const docId of targetIds) {
+      await fsDb.collection('services').doc(docId).delete();
+    }
+    // Verify every resolved document is actually gone — Firestore is the
+    // authoritative store on Vercel (the local /tmp database.json is
+    // ephemeral per cold start).
+    for (const docId of targetIds) {
+      const check = await fsDb.collection('services').doc(docId).get();
+      if (check.exists) {
+        console.error(`[FIRESTORE] ❌ Service delete did not remove (${docId}): document still exists`);
+        return false;
+      }
+    }
+    console.log(`[FIRESTORE] ✅ Service deleted: ${[...targetIds].join(', ')} (requested as ${id})`);
+    return true;
   } catch (err) {
     console.error(`[FIRESTORE] ❌ Service delete failed (${id}):`, err);
+    return false;
   }
 }
 
@@ -622,6 +671,8 @@ async function loadServicesFromFirestore(): Promise<any[]> {
       snap.docs.forEach((d: any) => {
         const data = d.data();
         const item: any = { id: d.id, ...data };
+        // Normalize legacy statuses (PUBLISHED/published/…) to active/inactive.
+        item.status = normalizeServiceStatus(item.status);
         delete item._updatedAt;
         items.push(item);
       });
@@ -2827,14 +2878,14 @@ app.get('/uploads/:filename', (req, res, next) => {
 // Serve uploaded files statically
 app.use('/uploads', express.static(UPLOADS_DIR));
 
-// Public Data API
-// Public Data API — awaits Firestore ready on first load so no wrong data flash
+// Public Data API — awaits the Firestore overlay so no wrong data flash
 app.get('/api/data', async (req, res) => {
-  // Wait for Firestore settings to be applied (only blocks on very first cold start request)
-  await Promise.race([
-    firestoreReady,
-    new Promise(resolve => setTimeout(resolve, 3000)) // max 3s wait, then serve anyway
-  ]);
+  // Wait for the full Firestore overlay (no 3s race/fallback): firestoreReady
+  // always resolves (the startup overlay resolves it in a finally block), so
+  // this cannot hang — and the response is never served from the stale seed
+  // copy while Firestore is still loading. Services served here are the
+  // Firestore-overlaid ones, i.e. the single source of truth.
+  await firestoreReady;
   const publicSettings = { ...db.settings };
   delete (publicSettings as any).resendApiKey;
   delete (publicSettings as any).gmailAppPassword;
@@ -2845,7 +2896,12 @@ app.get('/api/data', async (req, res) => {
   delete (publicSettings as any).brevoApiKey;
 
   res.json({
-    services: db.services.filter((s: any) => s.status === 'active'),
+    // Accept both the canonical 'active' and legacy 'published'/'PUBLISHED'
+    // until old Firestore documents are migrated (F11); the overlay already
+    // normalizes loaded services, this is belt-and-braces for any other path.
+    services: db.services.filter((s: any) =>
+      s.status === 'active' || s.status === 'published' || s.status === 'PUBLISHED'
+    ),
     faqs: db.faqs,
     settings: publicSettings,
     serviceAreas: db.serviceAreas,
@@ -3352,8 +3408,8 @@ ${waReplyLink}
 
           <!-- Direct WhatsApp Contact Button -->
           <div class="btn-container" style="text-align:center; padding-top:6px;">
-            <a class="btn-item" href="https://wa.me/923275226107?text=${encodeURIComponent(`Hello Safiullah! I received my booking confirmation (${newBooking.id}) for ${newBooking.serviceRequired}.`)}" style="display:inline-block; background-color:#059669; color:#ffffff; text-decoration:none; padding:12px 24px; font-weight:700; border-radius:10px; font-size:14px; box-shadow:0 4px 14px rgba(5, 150, 105, 0.4);">
-              💬 Chat with Technician on WhatsApp (0327 5226107)
+            <a class="btn-item" href="https://wa.me/923275526107?text=${encodeURIComponent(`Hello Safiullah! I received my booking confirmation (${newBooking.id}) for ${newBooking.serviceRequired}.`)}" style="display:inline-block; background-color:#059669; color:#ffffff; text-decoration:none; padding:12px 24px; font-weight:700; border-radius:10px; font-size:14px; box-shadow:0 4px 14px rgba(5, 150, 105, 0.4);">
+              💬 Chat with Technician on WhatsApp (0327 5526107)
             </a>
           </div>
 
@@ -3361,7 +3417,7 @@ ${waReplyLink}
 
         <!-- Footer -->
         <div style="background-color:#090d16; padding:18px 24px; text-align:center; border-top:1px solid #1e293b; font-size:12px; color:#64748b;">
-          TechFix On-Site Computer Repair & IT Support • Peshawar, KP • Helpline: +92 327 5226107
+          TechFix On-Site Computer Repair & IT Support • Peshawar, KP • Helpline: +92 327 5526107
         </div>
 
       </div>
@@ -3384,7 +3440,7 @@ Details:
 - Submitted: ${getPeshawarDateTimeString(newBooking.createdAt)} (PKT)
 
 Our technician (Safiullah) will contact you at ${newBooking.phone} shortly to confirm the appointment.
-Helpline / WhatsApp: +92 327 5226107
+Helpline / WhatsApp: +92 327 5526107
     `.trim();
 
     // Automated Customer Confirmation Email
@@ -3713,11 +3769,13 @@ async function handleInquirySubmission(req: express.Request, res: express.Respon
 app.post('/api/inquiries', publicApiRateLimiter, handleInquirySubmission);
 app.post('/api/contact', publicApiRateLimiter, handleInquirySubmission);
 
-// GET endpoints to list inquiries
-app.get('/api/inquiries', (req, res) => {
+// GET endpoints to list inquiries — ADMIN ONLY. These used to be public and
+// returned every inquiry (names, phones, emails, messages) to anyone.
+// The admin panel's fetchInquiries() now sends its admin token.
+app.get('/api/inquiries', checkAdminAuth, (req, res) => {
   res.json({ inquiries: db.inquiries || [] });
 });
-app.get('/api/contact', (req, res) => {
+app.get('/api/contact', checkAdminAuth, (req, res) => {
   res.json({ inquiries: db.inquiries || [] });
 });
 
@@ -4046,13 +4104,24 @@ app.get('/api/admin/email-status', checkAdminAuth, async (req, res) => {
 app.get('/api/bookings/:id', (req, res) => {
   const param = (req.params.id || '').toLowerCase().trim();
   const cleanPhone = param.replace(/[^0-9]/g, '');
+  // Canonicalize a Pakistani phone to its full 12-digit form (92 + 10 digits).
+  // A lookup matches ONLY the exact booking id or the exact full phone number.
+  // The old code matched on a 7-digit suffix (endsWith either way), so any
+  // partial phone number could pull up someone else's full booking record.
+  const canonPhone = (raw: string): string => {
+    const d = (raw || '').replace(/[^0-9]/g, '');
+    if (d.startsWith('92') && d.length === 12) return d;
+    if (d.startsWith('0') && d.length === 11) return '92' + d.slice(1);
+    return d;
+  };
+  const wantedPhone = canonPhone(cleanPhone);
   const booking = db.bookings.find((b: any) => {
     if (b.id.toLowerCase() === param) return true;
-    if (cleanPhone.length >= 7) {
-      const bPhone = (b.phone || '').replace(/[^0-9]/g, '');
-      const bWa = (b.whatsapp || '').replace(/[^0-9]/g, '');
-      if (bPhone && (bPhone === cleanPhone || bPhone.endsWith(cleanPhone) || cleanPhone.endsWith(bPhone))) return true;
-      if (bWa && (bWa === cleanPhone || bWa.endsWith(cleanPhone) || cleanPhone.endsWith(bWa))) return true;
+    if (wantedPhone.length >= 10) {
+      const bPhone = canonPhone(b.phone || '');
+      const bWa = canonPhone(b.whatsapp || '');
+      if (bPhone && bPhone === wantedPhone) return true;
+      if (bWa && bWa === wantedPhone) return true;
     }
     return false;
   });
@@ -4063,11 +4132,21 @@ app.get('/api/bookings/:id', (req, res) => {
 });
 
 // Admin Auth
-const ADMIN_SECRET = (process.env.ADMIN_SECRET || process.env.ADMIN_PASSWORD || "peshawartech2026").trim();
+// F8 security fix: the admin password/secret MUST come from the environment.
+// There is deliberately no literal fallback in source. Set ADMIN_SECRET (or
+// ADMIN_PASSWORD) in Vercel → Project Settings → Environment Variables (and
+// in a local .env for development) before deploying, or the server will
+// refuse to start. The old hardcoded fallback password has also been removed
+// from the login handler below.
+const ADMIN_SECRET = (process.env.ADMIN_SECRET || process.env.ADMIN_PASSWORD || '').trim();
+if (!ADMIN_SECRET) {
+  throw new Error('[SECURITY] ADMIN_SECRET (or ADMIN_PASSWORD) environment variable is required. Set it in Vercel → Project Settings → Environment Variables before deploying. The server refuses to start without it.');
+}
 let customAdminPassword: string | null = null;
 
 const AUTHORIZED_ADMIN_EMAILS = new Set([
   'techfixpeshawar@gmail.com',
+  'ullahsafiullah117@gmail.com',
   'sullahjan40@gmail.com',
   'admin@peshawar-techsupport.pk'
 ]);
@@ -4077,7 +4156,7 @@ app.post('/api/admin/login', authRateLimiter, async (req, res) => {
 
   // 1. If Firebase ID Token is passed, verify it natively
   if (idToken && typeof idToken === 'string') {
-    const emailFromToken = await verifyFirebaseIdTokenFallback(idToken);
+    const emailFromToken = await verifyFirebaseIdToken(idToken);
     if (emailFromToken && AUTHORIZED_ADMIN_EMAILS.has(emailFromToken.toLowerCase())) {
       const sessionToken = generateAdminSessionToken(emailFromToken);
       return res.json({ success: true, token: sessionToken });
@@ -4089,12 +4168,18 @@ app.post('/api/admin/login', authRateLimiter, async (req, res) => {
 
   // 2. Verify admin credentials against active configuration
   const p = (password || '').toString().trim();
+  // The password branch must also respect the allow-list: when the caller
+  // supplies an email, it has to be an authorized admin email. (No email
+  // supplied = legacy password-only callers such as verifyAdminPassword.)
+  const emailLower = (email || '').toString().trim().toLowerCase();
+  if (emailLower && !AUTHORIZED_ADMIN_EMAILS.has(emailLower)) {
+    return res.status(401).json({ error: "Invalid admin credentials." });
+  }
   const currentSavedPassword = (db?.settings as any)?.adminPassword;
   const isValidPassword = 
     (customAdminPassword && p === customAdminPassword) ||
     (currentSavedPassword && p === currentSavedPassword) ||
-    (ADMIN_SECRET && p === ADMIN_SECRET) ||
-    p === 'safi2025';
+    (ADMIN_SECRET && p === ADMIN_SECRET);
 
   if (p && isValidPassword) {
     const sessionToken = generateAdminSessionToken(email || 'admin');
@@ -4102,6 +4187,12 @@ app.post('/api/admin/login', authRateLimiter, async (req, res) => {
   }
 
   return res.status(401).json({ error: "Invalid admin credentials." });
+});
+
+// Lightweight session check used by the admin panel on load: a cached token
+// alone must not be trusted — the panel validates it here and clears it on 401.
+app.get('/api/admin/me', checkAdminAuth, (req, res) => {
+  res.json({ authenticated: true });
 });
 
 app.post('/api/admin/change-password', checkAdminAuth, async (req, res) => {
@@ -4135,7 +4226,7 @@ async function checkAdminAuth(req: express.Request, res: express.Response, next:
 
   // 2. Verify Firebase Auth ID Token if passed as Bearer token
   if (validToken.split('.').length === 3) {
-    const emailFromToken = await verifyFirebaseIdTokenFallback(validToken);
+    const emailFromToken = await verifyFirebaseIdToken(validToken);
     if (emailFromToken && AUTHORIZED_ADMIN_EMAILS.has(emailFromToken.toLowerCase())) {
       return next();
     }
@@ -4437,6 +4528,12 @@ app.put('/api/admin/services/:id', checkAdminAuth, async (req, res) => {
     return res.status(404).json({ error: "Service not found" });
   }
 
+  // Normalize any legacy status value (PUBLISHED/UNPUBLISHED/…) to the
+  // canonical active/inactive vocabulary before persisting (F11).
+  if (req.body && typeof req.body.status !== 'undefined') {
+    req.body.status = normalizeServiceStatus(req.body.status);
+  }
+
   db.services[index] = { ...db.services[index], ...req.body, id };
   db.activityLogs.unshift({
     id: `log-${Date.now()}`,
@@ -4455,8 +4552,12 @@ app.delete('/api/admin/services/:id', checkAdminAuth, async (req, res) => {
   const { id } = req.params;
   const item = db.services.find((s: any) => s.id === id || s.key === id);
   if (!item) {
-    // Also ensure deleted from Firestore
-    await deleteServiceFromFirestore(id);
+    // Not in the server copy — still must remove it from Firestore, which
+    // is what the live site actually reads. Do not claim success if that fails.
+    const removed = await deleteServiceFromFirestore(id);
+    if (!removed) {
+      return res.status(500).json({ error: "Service could not be deleted from the database. It is still in Firestore." });
+    }
     return res.json({ success: true, message: "Item was already deleted" });
   }
 
@@ -4470,7 +4571,13 @@ app.delete('/api/admin/services/:id', checkAdminAuth, async (req, res) => {
   });
 
   saveDb();
-  await deleteServiceFromFirestore(item.id || id);
+  const removedFromFirestore = await deleteServiceFromFirestore(item.id || id);
+  if (!removedFromFirestore) {
+    // The local /tmp copy is gone, but Firestore still has it — on the next
+    // Vercel cold start the Firestore copy is overlaid back in, so the
+    // service would come back. Report failure instead of fake success.
+    return res.status(500).json({ error: "Service could not be deleted from the database (Firestore). It is still stored there and will reappear on the website." });
+  }
   res.json({ success: true, deletedId: id });
 });
 
