@@ -555,7 +555,7 @@ function verifyAdminSessionToken(token) {
     }
     const [, issuedAtStr] = payload.split(":");
     const issuedAt = parseInt(issuedAtStr, 10);
-    const maxAgeMs = 7 * 24 * 60 * 60 * 1e3;
+    const maxAgeMs = 24 * 60 * 60 * 1e3;
     if (isNaN(issuedAt) || Date.now() - issuedAt > maxAgeMs || Date.now() < issuedAt - 6e4) {
       return false;
     }
@@ -665,7 +665,7 @@ async function loadSettingsFromFirestore() {
 async function saveProblemLeadToFirestore(lead) {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !lead?.id) return;
+    if (!fsDb || !lead?.id) return false;
     const clean = {};
     for (const [k, v] of Object.entries(lead)) {
       if (typeof v !== "function" && typeof v !== "undefined") clean[k] = v;
@@ -676,24 +676,28 @@ async function saveProblemLeadToFirestore(lead) {
       _updatedAt: (/* @__PURE__ */ new Date()).toISOString()
     }, { merge: true });
     console.log(`[FIRESTORE] \u2705 Problem lead saved: ${lead.id}`);
+    return true;
   } catch (err) {
     console.error(`[FIRESTORE] \u274C Problem lead save failed (${lead?.id}):`, err);
+    return false;
   }
 }
 async function deleteProblemLeadFromFirestore(id) {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !id) return;
+    if (!fsDb || !id) return false;
     await fsDb.collection("inquiries").doc(String(id)).delete();
     console.log(`[FIRESTORE] \u2705 Problem lead deleted: ${id}`);
+    return true;
   } catch (err) {
     console.error(`[FIRESTORE] \u274C Problem lead delete failed (${id}):`, err);
+    return false;
   }
 }
 async function loadProblemLeadsFromFirestore() {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb) return [];
+    if (!fsDb) return null;
     const snap = await fsDb.collection("inquiries").get();
     if (!snap.empty) {
       const items = [];
@@ -710,6 +714,7 @@ async function loadProblemLeadsFromFirestore() {
     }
   } catch (err) {
     console.error("[FIRESTORE] \u274C Problem leads load failed:", err);
+    return null;
   }
   return [];
 }
@@ -740,15 +745,15 @@ async function loadProblemSolutionsFromFirestore() {
     const snap = await fsDb.collection("settings").doc("problem_solutions").get();
     if (snap.exists) {
       const data = snap.data();
-      if (Array.isArray(data?.items)) {
-        console.log(`[FIRESTORE] \u2705 ${data.items.length} Problem solutions loaded from Firestore`);
-        return data.items;
-      }
+      const items = Array.isArray(data?.items) ? data.items : [];
+      console.log(`[FIRESTORE] \u2705 ${items.length} Problem solutions loaded from Firestore`);
+      return { exists: true, items };
     }
+    return { exists: false, items: [] };
   } catch (err) {
     console.error("[FIRESTORE] \u274C Problem solutions load failed:", err);
+    return null;
   }
-  return null;
 }
 function extractCustomerEmail(record) {
   if (!record || typeof record !== "object") return "";
@@ -803,21 +808,24 @@ async function saveBookingToFirestore(booking) {
 async function deleteBookingFromFirestore(id) {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !id) return;
+    if (!fsDb || !id) return false;
     await Promise.all([
       fsDb.collection("requests").doc(String(id)).delete(),
       fsDb.collection("bookings").doc(String(id)).delete(),
-      fsDb.collection("serviceRequests").doc(String(id)).delete()
+      fsDb.collection("serviceRequests").doc(String(id)).delete(),
+      fsDb.collection("inquiries").doc(`inq-${String(id)}`).delete()
     ]);
     console.log(`[FIRESTORE] \u2705 Booking deleted: ${id}`);
+    return true;
   } catch (err) {
     console.error(`[FIRESTORE] \u274C Booking delete failed (${id}):`, err);
+    return false;
   }
 }
 async function loadBookingsFromFirestore() {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb) return [];
+    if (!fsDb) return null;
     const [reqSnap, inqSnap, custSnap] = await Promise.all([
       fsDb.collection("requests").get(),
       fsDb.collection("inquiries").get().catch(() => null),
@@ -867,13 +875,14 @@ async function loadBookingsFromFirestore() {
     }
   } catch (err) {
     console.error("[FIRESTORE] \u274C Bookings load failed:", err);
+    return null;
   }
   return [];
 }
 async function saveInquiryToFirestore(inquiry) {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !inquiry?.id) return;
+    if (!fsDb || !inquiry?.id) return false;
     const clean = {};
     for (const [k, v] of Object.entries(inquiry)) {
       if (typeof v !== "function" && typeof v !== "undefined") clean[k] = v;
@@ -889,8 +898,10 @@ async function saveInquiryToFirestore(inquiry) {
       _updatedAt: (/* @__PURE__ */ new Date()).toISOString()
     }, { merge: true });
     console.log(`[FIRESTORE] \u2705 Inquiry saved: ${inquiry.id} | HasEmail=${Boolean(clean.email)}`);
+    return true;
   } catch (err) {
     console.error(`[FIRESTORE] \u274C Inquiry save failed (${inquiry?.id}):`, err);
+    return false;
   }
 }
 async function deleteInquiryFromFirestore(id) {
@@ -906,7 +917,7 @@ async function deleteInquiryFromFirestore(id) {
 async function loadInquiriesFromFirestore() {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb) return [];
+    if (!fsDb) return null;
     const snap = await fsDb.collection("inquiries").get();
     if (!snap.empty) {
       const items = [];
@@ -927,6 +938,7 @@ async function loadInquiriesFromFirestore() {
     }
   } catch (err) {
     console.error("[FIRESTORE] \u274C Inquiries load failed:", err);
+    return null;
   }
   return [];
 }
@@ -938,7 +950,7 @@ function normalizeServiceStatus(status) {
 async function saveServiceToFirestore(service) {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !service?.id) return;
+    if (!fsDb || !service?.id) return false;
     const clean = {};
     for (const [k, v] of Object.entries(service)) {
       if (typeof v !== "function" && typeof v !== "undefined") clean[k] = v;
@@ -949,8 +961,10 @@ async function saveServiceToFirestore(service) {
       _updatedAt: (/* @__PURE__ */ new Date()).toISOString()
     }, { merge: true });
     console.log(`[FIRESTORE] \u2705 Service saved: ${service.id} (${service.title})`);
+    return true;
   } catch (err) {
     console.error(`[FIRESTORE] \u274C Service save failed (${service?.id}):`, err);
+    return false;
   }
 }
 async function deleteServiceFromFirestore(id) {
@@ -990,7 +1004,7 @@ async function deleteServiceFromFirestore(id) {
 async function loadServicesFromFirestore() {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb) return [];
+    if (!fsDb) return null;
     const snap = await fsDb.collection("services").get();
     if (!snap.empty) {
       const items = [];
@@ -1006,13 +1020,14 @@ async function loadServicesFromFirestore() {
     }
   } catch (err) {
     console.error("[FIRESTORE] \u274C Services load failed:", err);
+    return null;
   }
   return [];
 }
 async function saveFaqToFirestore(faq) {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !faq?.id) return;
+    if (!fsDb || !faq?.id) return false;
     const clean = {};
     for (const [k, v] of Object.entries(faq)) {
       if (typeof v !== "function" && typeof v !== "undefined") clean[k] = v;
@@ -1022,8 +1037,10 @@ async function saveFaqToFirestore(faq) {
       _updatedAt: (/* @__PURE__ */ new Date()).toISOString()
     }, { merge: true });
     console.log(`[FIRESTORE] \u2705 FAQ saved: ${faq.id}`);
+    return true;
   } catch (err) {
     console.error(`[FIRESTORE] \u274C FAQ save failed (${faq?.id}):`, err);
+    return false;
   }
 }
 async function deleteFaqFromFirestore(id) {
@@ -1039,7 +1056,7 @@ async function deleteFaqFromFirestore(id) {
 async function loadFaqsFromFirestore() {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb) return [];
+    if (!fsDb) return null;
     const snap = await fsDb.collection("faq").get();
     if (!snap.empty) {
       const items = [];
@@ -1053,13 +1070,14 @@ async function loadFaqsFromFirestore() {
     }
   } catch (err) {
     console.error("[FIRESTORE] \u274C FAQs load failed:", err);
+    return null;
   }
   return [];
 }
 async function saveCaseStudyToFirestore(cs) {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !cs?.id) return;
+    if (!fsDb || !cs?.id) return false;
     const clean = {};
     for (const [k, v] of Object.entries(cs)) {
       if (typeof v !== "function" && typeof v !== "undefined") clean[k] = v;
@@ -1069,8 +1087,10 @@ async function saveCaseStudyToFirestore(cs) {
       _updatedAt: (/* @__PURE__ */ new Date()).toISOString()
     }, { merge: true });
     console.log(`[FIRESTORE] \u2705 Case Study saved: ${cs.id}`);
+    return true;
   } catch (err) {
     console.error(`[FIRESTORE] \u274C Case Study save failed (${cs?.id}):`, err);
+    return false;
   }
 }
 async function deleteCaseStudyFromFirestore(id) {
@@ -1086,7 +1106,7 @@ async function deleteCaseStudyFromFirestore(id) {
 async function loadCaseStudiesFromFirestore() {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb) return [];
+    if (!fsDb) return null;
     const snap = await fsDb.collection("caseStudies").get();
     if (!snap.empty) {
       const items = [];
@@ -1100,13 +1120,14 @@ async function loadCaseStudiesFromFirestore() {
     }
   } catch (err) {
     console.error("[FIRESTORE] \u274C Case Studies load failed:", err);
+    return null;
   }
   return [];
 }
 async function saveCustomerToFirestore(cust) {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !cust?.id) return;
+    if (!fsDb || !cust?.id) return false;
     const clean = {};
     for (const [k, v] of Object.entries(cust)) {
       if (typeof v !== "function" && typeof v !== "undefined") clean[k] = v;
@@ -1116,24 +1137,28 @@ async function saveCustomerToFirestore(cust) {
       _updatedAt: (/* @__PURE__ */ new Date()).toISOString()
     }, { merge: true });
     console.log(`[FIRESTORE] \u2705 Customer saved: ${cust.id} (${cust.name})`);
+    return true;
   } catch (err) {
     console.error(`[FIRESTORE] \u274C Customer save failed (${cust?.id}):`, err);
+    return false;
   }
 }
 async function deleteCustomerFromFirestore(id) {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !id) return;
+    if (!fsDb || !id) return false;
     await fsDb.collection("customers").doc(String(id)).delete();
     console.log(`[FIRESTORE] \u2705 Customer deleted: ${id}`);
+    return true;
   } catch (err) {
     console.error(`[FIRESTORE] \u274C Customer delete failed (${id}):`, err);
+    return false;
   }
 }
 async function loadCustomersFromFirestore() {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb) return [];
+    if (!fsDb) return null;
     const snap = await fsDb.collection("customers").get();
     if (!snap.empty) {
       const items = [];
@@ -1147,6 +1172,7 @@ async function loadCustomersFromFirestore() {
     }
   } catch (err) {
     console.error("[FIRESTORE] \u274C Customers load failed:", err);
+    return null;
   }
   return [];
 }
@@ -1253,6 +1279,9 @@ async function ensureFreshEmailSettings(forceRefresh = false) {
     const firestoreSettings = await loadSettingsFromFirestore();
     if (firestoreSettings && typeof firestoreSettings === "object" && Object.keys(firestoreSettings).length > 0) {
       db.settings = { ...db.settings, ...firestoreSettings };
+      if (Array.isArray(db.settings.serviceAreas) && db.settings.serviceAreas.length > 0) {
+        db.serviceAreas = db.settings.serviceAreas;
+      }
       NOTIFICATION_DESTINATION = getNotificationDestination();
     }
     lastSettingsSyncMs = Date.now();
@@ -2898,6 +2927,9 @@ var firestoreReady = new Promise((resolve) => {
     const firestoreSettings = await loadSettingsFromFirestore();
     if (firestoreSettings && typeof firestoreSettings === "object" && Object.keys(firestoreSettings).length > 0) {
       db.settings = { ...db.settings, ...firestoreSettings };
+      if (Array.isArray(db.settings.serviceAreas) && db.settings.serviceAreas.length > 0) {
+        db.serviceAreas = db.settings.serviceAreas;
+      }
       NOTIFICATION_DESTINATION = getNotificationDestination();
       if (db.settings.resendApiKey) process.env.RESEND_API_KEY = db.settings.resendApiKey;
       if (db.settings.resendFromEmail) process.env.RESEND_FROM = db.settings.resendFromEmail;
@@ -2907,45 +2939,45 @@ var firestoreReady = new Promise((resolve) => {
       console.log("[FIRESTORE] \u2705 db.settings overlaid from Firestore on startup");
     }
     const firestoreSolutions = await loadProblemSolutionsFromFirestore();
-    if (Array.isArray(firestoreSolutions) && firestoreSolutions.length > 0) {
-      db.problemSolutions = firestoreSolutions;
-      console.log(`[FIRESTORE] \u2705 db.problemSolutions overlaid (${firestoreSolutions.length} items) from Firestore on startup`);
-    } else if (Array.isArray(db.problemSolutions) && db.problemSolutions.length > 0) {
+    if (firestoreSolutions && firestoreSolutions.exists) {
+      db.problemSolutions = firestoreSolutions.items;
+      console.log(`[FIRESTORE] \u2705 db.problemSolutions overlaid (${firestoreSolutions.items.length} items) from Firestore on startup`);
+    } else if (firestoreSolutions && !firestoreSolutions.exists && Array.isArray(db.problemSolutions) && db.problemSolutions.length > 0) {
       await saveProblemSolutionsToFirestore(db.problemSolutions);
       console.log(`[FIRESTORE] \u2705 Seeded initial ${db.problemSolutions.length} problem solutions to Firestore`);
     }
     const firestoreLeads = await loadProblemLeadsFromFirestore();
-    if (Array.isArray(firestoreLeads) && firestoreLeads.length > 0) {
+    if (firestoreLeads !== null) {
       db.problemLeads = firestoreLeads;
       console.log(`[FIRESTORE] \u2705 db.problemLeads overlaid (${firestoreLeads.length} items) from Firestore on startup`);
     }
     const firestoreInquiries = await loadInquiriesFromFirestore();
-    if (Array.isArray(firestoreInquiries) && firestoreInquiries.length > 0) {
+    if (firestoreInquiries !== null) {
       db.inquiries = firestoreInquiries;
       console.log(`[FIRESTORE] \u2705 db.inquiries overlaid (${firestoreInquiries.length} items) from Firestore on startup`);
     }
     const firestoreBookings = await loadBookingsFromFirestore();
-    if (Array.isArray(firestoreBookings) && firestoreBookings.length > 0) {
+    if (firestoreBookings !== null) {
       db.bookings = firestoreBookings;
       console.log(`[FIRESTORE] \u2705 db.bookings overlaid (${firestoreBookings.length} items) from Firestore on startup`);
     }
     const firestoreServices = await loadServicesFromFirestore();
-    if (Array.isArray(firestoreServices) && firestoreServices.length > 0) {
+    if (firestoreServices !== null) {
       db.services = firestoreServices;
       console.log(`[FIRESTORE] \u2705 db.services overlaid (${firestoreServices.length} items) from Firestore on startup`);
     }
     const firestoreFaqs = await loadFaqsFromFirestore();
-    if (Array.isArray(firestoreFaqs) && firestoreFaqs.length > 0) {
+    if (firestoreFaqs !== null) {
       db.faqs = firestoreFaqs;
       console.log(`[FIRESTORE] \u2705 db.faqs overlaid (${firestoreFaqs.length} items) from Firestore on startup`);
     }
     const firestoreCaseStudies = await loadCaseStudiesFromFirestore();
-    if (Array.isArray(firestoreCaseStudies) && firestoreCaseStudies.length > 0) {
+    if (firestoreCaseStudies !== null) {
       db.caseStudies = firestoreCaseStudies;
       console.log(`[FIRESTORE] \u2705 db.caseStudies overlaid (${firestoreCaseStudies.length} items) from Firestore on startup`);
     }
     const firestoreCustomers = await loadCustomersFromFirestore();
-    if (Array.isArray(firestoreCustomers) && firestoreCustomers.length > 0) {
+    if (firestoreCustomers !== null) {
       db.customers = firestoreCustomers;
       console.log(`[FIRESTORE] \u2705 db.customers overlaid (${firestoreCustomers.length} items) from Firestore on startup`);
     }
@@ -3491,8 +3523,8 @@ ${waReplyLink}
 
           <!-- Direct WhatsApp Contact Button -->
           <div class="btn-container" style="text-align:center; padding-top:6px;">
-            <a class="btn-item" href="https://wa.me/923275226107?text=${encodeURIComponent(`Hello Safiullah! I received my booking confirmation (${newBooking.id}) for ${newBooking.serviceRequired}.`)}" style="display:inline-block; background-color:#059669; color:#ffffff; text-decoration:none; padding:12px 24px; font-weight:700; border-radius:10px; font-size:14px; box-shadow:0 4px 14px rgba(5, 150, 105, 0.4);">
-              \u{1F4AC} Chat with Technician on WhatsApp (0327 5226107)
+            <a class="btn-item" href="https://wa.me/923275526107?text=${encodeURIComponent(`Hello Safiullah! I received my booking confirmation (${newBooking.id}) for ${newBooking.serviceRequired}.`)}" style="display:inline-block; background-color:#059669; color:#ffffff; text-decoration:none; padding:12px 24px; font-weight:700; border-radius:10px; font-size:14px; box-shadow:0 4px 14px rgba(5, 150, 105, 0.4);">
+              \u{1F4AC} Chat with Technician on WhatsApp (0327 5526107)
             </a>
           </div>
 
@@ -3500,7 +3532,7 @@ ${waReplyLink}
 
         <!-- Footer -->
         <div style="background-color:#090d16; padding:18px 24px; text-align:center; border-top:1px solid #1e293b; font-size:12px; color:#64748b;">
-          TechFix On-Site Computer Repair & IT Support \u2022 Peshawar, KP \u2022 Helpline: +92 327 5226107
+          TechFix On-Site Computer Repair & IT Support \u2022 Peshawar, KP \u2022 Helpline: +92 327 5526107
         </div>
 
       </div>
@@ -3522,7 +3554,7 @@ Details:
 - Submitted: ${getPeshawarDateTimeString(newBooking.createdAt)} (PKT)
 
 Our technician (Safiullah) will contact you at ${newBooking.phone} shortly to confirm the appointment.
-Helpline / WhatsApp: +92 327 5226107
+Helpline / WhatsApp: +92 327 5526107
     `.trim();
     try {
       await dispatchEmail({
@@ -3804,10 +3836,10 @@ async function handleInquirySubmission(req, res) {
 }
 app.post("/api/inquiries", publicApiRateLimiter, handleInquirySubmission);
 app.post("/api/contact", publicApiRateLimiter, handleInquirySubmission);
-app.get("/api/inquiries", (req, res) => {
+app.get("/api/inquiries", checkAdminAuth, (req, res) => {
   res.json({ inquiries: db.inquiries || [] });
 });
-app.get("/api/contact", (req, res) => {
+app.get("/api/contact", checkAdminAuth, (req, res) => {
   res.json({ inquiries: db.inquiries || [] });
 });
 async function handleResendInquiryEmail(req, res) {
@@ -3879,7 +3911,7 @@ async function handleResendInquiryEmail(req, res) {
 }
 app.post("/api/inquiries/:id/resend-email", checkAdminAuth, handleResendInquiryEmail);
 app.post("/api/contact/:id/resend-email", checkAdminAuth, handleResendInquiryEmail);
-app.patch("/api/inquiries/:id", checkAdminAuth, (req, res) => {
+app.patch("/api/inquiries/:id", checkAdminAuth, async (req, res) => {
   const { id } = req.params;
   const { status, notes } = req.body;
   const inquiry = (db.inquiries || []).find((inq) => inq.id === id);
@@ -3889,8 +3921,9 @@ app.patch("/api/inquiries/:id", checkAdminAuth, (req, res) => {
   if (status) inquiry.status = status;
   if (notes !== void 0) inquiry.adminNotes = notes;
   inquiry.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
+  const firestoreSaved = await saveInquiryToFirestore(inquiry);
   saveDb();
-  res.json({ success: true, inquiry });
+  res.json({ success: true, inquiry, firestoreSaved });
 });
 var handleDeleteInquiry = async (req, res) => {
   const rawId = req.params.id || "";
@@ -4079,13 +4112,20 @@ app.get("/api/admin/email-status", checkAdminAuth, async (req, res) => {
 app.get("/api/bookings/:id", (req, res) => {
   const param = (req.params.id || "").toLowerCase().trim();
   const cleanPhone = param.replace(/[^0-9]/g, "");
+  const canonPhone = (raw) => {
+    const d = (raw || "").replace(/[^0-9]/g, "");
+    if (d.startsWith("92") && d.length === 12) return d;
+    if (d.startsWith("0") && d.length === 11) return "92" + d.slice(1);
+    return d;
+  };
+  const wantedPhone = canonPhone(cleanPhone);
   const booking = db.bookings.find((b) => {
     if (b.id.toLowerCase() === param) return true;
-    if (cleanPhone.length >= 7) {
-      const bPhone = (b.phone || "").replace(/[^0-9]/g, "");
-      const bWa = (b.whatsapp || "").replace(/[^0-9]/g, "");
-      if (bPhone && (bPhone === cleanPhone || bPhone.endsWith(cleanPhone) || cleanPhone.endsWith(bPhone))) return true;
-      if (bWa && (bWa === cleanPhone || bWa.endsWith(cleanPhone) || cleanPhone.endsWith(bWa))) return true;
+    if (wantedPhone.length >= 10) {
+      const bPhone = canonPhone(b.phone || "");
+      const bWa = canonPhone(b.whatsapp || "");
+      if (bPhone && bPhone === wantedPhone) return true;
+      if (bWa && bWa === wantedPhone) return true;
     }
     return false;
   });
@@ -4116,6 +4156,10 @@ app.post("/api/admin/login", authRateLimiter, async (req, res) => {
     return res.status(401).json({ error: "Invalid or expired Firebase session. Please sign in again." });
   }
   const p = (password || "").toString().trim();
+  const emailLower = (email || "").toString().trim().toLowerCase();
+  if (emailLower && !AUTHORIZED_ADMIN_EMAILS.has(emailLower)) {
+    return res.status(401).json({ error: "Invalid admin credentials." });
+  }
   const currentSavedPassword = db?.settings?.adminPassword;
   const isValidPassword = customAdminPassword && p === customAdminPassword || currentSavedPassword && p === currentSavedPassword || ADMIN_SECRET && p === ADMIN_SECRET;
   if (p && isValidPassword) {
@@ -4123,6 +4167,9 @@ app.post("/api/admin/login", authRateLimiter, async (req, res) => {
     return res.json({ success: true, token: sessionToken });
   }
   return res.status(401).json({ error: "Invalid admin credentials." });
+});
+app.get("/api/admin/me", checkAdminAuth, (req, res) => {
+  res.json({ authenticated: true });
 });
 app.post("/api/admin/change-password", checkAdminAuth, async (req, res) => {
   const { newPassword } = req.body;
@@ -4167,10 +4214,10 @@ app.get("/api/admin/data", checkAdminAuth, async (req, res) => {
       db.settings = { ...db.settings, ...firestoreSettings };
       NOTIFICATION_DESTINATION = getNotificationDestination();
     }
-    if (Array.isArray(firestoreInquiries) && firestoreInquiries.length > 0) {
+    if (Array.isArray(firestoreInquiries)) {
       db.inquiries = firestoreInquiries;
     }
-    if (Array.isArray(firestoreBookings) && firestoreBookings.length > 0) {
+    if (Array.isArray(firestoreBookings)) {
       db.bookings = firestoreBookings;
     }
   } catch (err) {
@@ -4373,12 +4420,18 @@ app.post("/api/admin/services", checkAdminAuth, async (req, res) => {
     turnaround: String(turnaround || "45 \u2013 60 mins").trim(),
     icon: icon || "Wrench",
     customIcon: customIcon || void 0,
-    status: status === "inactive" ? "inactive" : "active",
+    // Canonical vocabulary: ARCHIVED/UNPUBLISHED/DRAFT must NOT become
+    // 'active' (the old ternary mapped every non-'inactive' value to active).
+    status: normalizeServiceStatus(status || "active"),
     order: db.services.length + 1,
     workflow: Array.isArray(workflow) ? workflow : [],
     warningNote: warningNote || void 0,
     diagnosticSteps: Array.isArray(diagnosticSteps) ? diagnosticSteps : void 0
   };
+  const saved = await saveServiceToFirestore(newService);
+  if (!saved) {
+    return res.status(500).json({ error: "Service could not be saved to the database. It was not created." });
+  }
   db.services.push(newService);
   db.activityLogs.unshift({
     id: `log-${Date.now()}`,
@@ -4388,7 +4441,6 @@ app.post("/api/admin/services", checkAdminAuth, async (req, res) => {
     user: "Safiullah (Admin)"
   });
   saveDb();
-  await saveServiceToFirestore(newService);
   res.status(201).json({ success: true, service: newService });
 });
 app.put("/api/admin/services/:id", checkAdminAuth, async (req, res) => {
@@ -4400,7 +4452,12 @@ app.put("/api/admin/services/:id", checkAdminAuth, async (req, res) => {
   if (req.body && typeof req.body.status !== "undefined") {
     req.body.status = normalizeServiceStatus(req.body.status);
   }
-  db.services[index] = { ...db.services[index], ...req.body, id };
+  const updatedService = { ...db.services[index], ...req.body, id };
+  const saved = await saveServiceToFirestore(updatedService);
+  if (!saved) {
+    return res.status(500).json({ error: "Service could not be saved to the database. No changes were applied." });
+  }
+  db.services[index] = updatedService;
   db.activityLogs.unshift({
     id: `log-${Date.now()}`,
     action: "Service Updated",
@@ -4409,7 +4466,6 @@ app.put("/api/admin/services/:id", checkAdminAuth, async (req, res) => {
     user: "Safiullah (Admin)"
   });
   saveDb();
-  await saveServiceToFirestore(db.services[index]);
   res.json({ success: true, service: db.services[index] });
 });
 app.delete("/api/admin/services/:id", checkAdminAuth, async (req, res) => {
@@ -4443,7 +4499,12 @@ var handleToggleService = async (req, res) => {
   if (index === -1) return res.status(404).json({ error: "Service not found" });
   const currentStatus = db.services[index].status;
   const newStatus = currentStatus === "active" || currentStatus === "published" ? "inactive" : "active";
-  db.services[index].status = newStatus;
+  const toggledService = { ...db.services[index], status: newStatus };
+  const saved = await saveServiceToFirestore(toggledService);
+  if (!saved) {
+    return res.status(500).json({ error: "Service status could not be saved to the database. It was not changed." });
+  }
+  db.services[index] = toggledService;
   db.activityLogs.unshift({
     id: `log-${Date.now()}`,
     action: "Service Status Toggled",
@@ -4452,7 +4513,6 @@ var handleToggleService = async (req, res) => {
     user: "Safiullah (Admin)"
   });
   saveDb();
-  await saveServiceToFirestore(db.services[index]);
   res.json({ success: true, service: db.services[index] });
 };
 app.put("/api/admin/services/:id/toggle", checkAdminAuth, handleToggleService);
@@ -4461,18 +4521,26 @@ app.post("/api/admin/services/:id/publish", checkAdminAuth, async (req, res) => 
   const { id } = req.params;
   const index = db.services.findIndex((s) => s.id === id || s.key === id);
   if (index === -1) return res.status(404).json({ error: "Service not found" });
-  db.services[index].status = "active";
+  const updatedService = { ...db.services[index], status: "active" };
+  const saved = await saveServiceToFirestore(updatedService);
+  if (!saved) {
+    return res.status(500).json({ error: "Service status could not be saved to the database. It was not changed." });
+  }
+  db.services[index] = updatedService;
   saveDb();
-  await saveServiceToFirestore(db.services[index]);
   res.json({ success: true, service: db.services[index] });
 });
 app.post("/api/admin/services/:id/unpublish", checkAdminAuth, async (req, res) => {
   const { id } = req.params;
   const index = db.services.findIndex((s) => s.id === id || s.key === id);
   if (index === -1) return res.status(404).json({ error: "Service not found" });
-  db.services[index].status = "inactive";
+  const updatedService = { ...db.services[index], status: "inactive" };
+  const saved = await saveServiceToFirestore(updatedService);
+  if (!saved) {
+    return res.status(500).json({ error: "Service status could not be saved to the database. It was not changed." });
+  }
+  db.services[index] = updatedService;
   saveDb();
-  await saveServiceToFirestore(db.services[index]);
   res.json({ success: true, service: db.services[index] });
 });
 app.post("/api/admin/services/reorder", checkAdminAuth, async (req, res) => {
@@ -4494,17 +4562,33 @@ app.post("/api/admin/services/reorder", checkAdminAuth, async (req, res) => {
       reordered.push(s);
     }
   });
-  db.services = reordered;
+  const normalizedReorder = reordered.map((s) => ({ ...s, status: normalizeServiceStatus(s.status) }));
+  const reorderSaves = await Promise.all(normalizedReorder.map((s) => saveServiceToFirestore(s)));
+  if (reorderSaves.some((ok) => !ok)) {
+    return res.status(500).json({ error: "Service order could not be saved to the database. It was not changed." });
+  }
+  db.services = normalizedReorder;
   saveDb();
-  await Promise.all(db.services.map((s) => saveServiceToFirestore(s)));
   res.json({ success: true, services: db.services });
 });
 app.put("/api/admin/services", checkAdminAuth, async (req, res) => {
   const { services } = req.body;
   if (Array.isArray(services)) {
-    db.services = services;
+    const normalized = services.map((s) => ({
+      ...s,
+      title: String(s?.title || "").trim(),
+      status: normalizeServiceStatus(s?.status)
+    }));
+    const badRow = normalized.find((s) => !s.title);
+    if (badRow) {
+      return res.status(400).json({ error: "Every service needs a title. One row was missing it, so nothing was saved." });
+    }
+    const bulkSaves = await Promise.all(normalized.map((s) => saveServiceToFirestore(s)));
+    if (bulkSaves.some((ok) => !ok)) {
+      return res.status(500).json({ error: "Services could not be saved to the database. Nothing was changed." });
+    }
+    db.services = normalized;
     saveDb();
-    await Promise.all(db.services.map((s) => saveServiceToFirestore(s)));
     return res.json({ success: true, services: db.services });
   }
   res.status(400).json({ error: "Invalid services format" });
@@ -4674,7 +4758,7 @@ ${newLead.problemDescription}`,
 app.get("/api/admin/problem-leads", checkAdminAuth, async (req, res) => {
   await firestoreReady;
   const fsLeads = await loadProblemLeadsFromFirestore();
-  if (fsLeads.length > 0) {
+  if (fsLeads !== null) {
     db.problemLeads = fsLeads;
   }
   res.json({ success: true, problemLeads: db.problemLeads || [] });
@@ -4682,7 +4766,12 @@ app.get("/api/admin/problem-leads", checkAdminAuth, async (req, res) => {
 app.patch("/api/admin/problem-leads/:id/status", checkAdminAuth, async (req, res) => {
   const { id } = req.params;
   const { status } = req.body;
-  const lead = (db.problemLeads || []).find((l) => l.id === id);
+  let lead = (db.problemLeads || []).find((l) => l.id === id);
+  if (!lead) {
+    const fsLeads = await loadProblemLeadsFromFirestore();
+    if (fsLeads !== null) db.problemLeads = fsLeads;
+    lead = (db.problemLeads || []).find((l) => l.id === id);
+  }
   if (!lead) return res.status(404).json({ error: "Lead not found" });
   lead.status = status;
   lead.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -4693,7 +4782,12 @@ app.patch("/api/admin/problem-leads/:id/status", checkAdminAuth, async (req, res
 app.post("/api/admin/problem-leads/:id/notes", checkAdminAuth, async (req, res) => {
   const { id } = req.params;
   const { notes } = req.body;
-  const lead = (db.problemLeads || []).find((l) => l.id === id);
+  let lead = (db.problemLeads || []).find((l) => l.id === id);
+  if (!lead) {
+    const fsLeads = await loadProblemLeadsFromFirestore();
+    if (fsLeads !== null) db.problemLeads = fsLeads;
+    lead = (db.problemLeads || []).find((l) => l.id === id);
+  }
   if (!lead) return res.status(404).json({ error: "Lead not found" });
   lead.technicianNotes = notes;
   lead.updatedAt = (/* @__PURE__ */ new Date()).toISOString();
@@ -4703,11 +4797,25 @@ app.post("/api/admin/problem-leads/:id/notes", checkAdminAuth, async (req, res) 
 });
 app.delete("/api/admin/problem-leads/:id", checkAdminAuth, async (req, res) => {
   const { id } = req.params;
-  const index = (db.problemLeads || []).findIndex((l) => l.id === id);
-  if (index === -1) return res.status(404).json({ error: "Lead not found" });
+  let index = (db.problemLeads || []).findIndex((l) => l.id === id);
+  if (index === -1) {
+    const fsLeads = await loadProblemLeadsFromFirestore();
+    if (fsLeads !== null) db.problemLeads = fsLeads;
+    index = (db.problemLeads || []).findIndex((l) => l.id === id);
+  }
+  if (index === -1) {
+    const removedFromFirestore2 = await deleteProblemLeadFromFirestore(id);
+    if (!removedFromFirestore2) {
+      return res.status(404).json({ error: "Lead not found" });
+    }
+    return res.json({ success: true, removedId: id });
+  }
   const removed = db.problemLeads.splice(index, 1)[0];
   saveDb();
-  await deleteProblemLeadFromFirestore(id);
+  const removedFromFirestore = await deleteProblemLeadFromFirestore(id);
+  if (!removedFromFirestore) {
+    return res.status(500).json({ error: "Lead could not be deleted from the database. It is still stored there and may reappear." });
+  }
   res.json({ success: true, removedId: id });
 });
 app.post("/api/admin/upload-icon", checkAdminAuth, (req, res) => {
@@ -4723,11 +4831,19 @@ app.post("/api/admin/upload-icon", checkAdminAuth, (req, res) => {
   if (!matches || !matches[2]) {
     return res.status(400).json({ error: "Malformed base64 image data." });
   }
-  const ext = matches[1].replace("jpeg", "jpg").replace("svg+xml", "svg");
+  const claimedExt = matches[1].toLowerCase();
+  if (claimedExt === "svg+xml" || claimedExt === "svg") {
+    return res.status(400).json({ error: "SVG icons are not allowed. Upload a JPEG, PNG, WebP or GIF image." });
+  }
+  const buf = Buffer.from(matches[2].replace(/\s+/g, ""), "base64");
+  const { valid, ext: realExt } = validateImageMagicBytes(buf);
+  if (!valid) {
+    return res.status(400).json({ error: "Invalid image format. Only authentic JPEG, PNG, WebP, and GIF images are permitted." });
+  }
+  const ext = realExt;
   const safeBase = (filename || "service-icon").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
   const outFilename = `icon-${safeBase}-${Date.now().toString(36)}.${ext}`;
   const outPath = path.join(UPLOADS_DIR, outFilename);
-  const buf = Buffer.from(matches[2].replace(/\s+/g, ""), "base64");
   fs.writeFileSync(outPath, buf);
   const finalUrl = `/uploads/${outFilename}`;
   if (!Array.isArray(db.media)) db.media = [];
@@ -5433,10 +5549,16 @@ app.delete("/api/admin/bookings/:id", checkAdminAuth, async (req, res) => {
   db.bookings = db.bookings.filter(
     (b) => b.id !== rawId && b.id !== decodedId && (!b.id || b.id.trim().toLowerCase() !== targetIdLower) && (!b.trackingId || b.trackingId.trim().toLowerCase() !== targetIdLower)
   );
+  const targetDeleteId = removedItem?.id || decodedId || rawId;
+  let firestoreDeleted = true;
+  if (targetDeleteId) {
+    firestoreDeleted = await deleteBookingFromFirestore(targetDeleteId);
+  }
   if (removedItem || db.bookings.length !== beforeLen) {
     saveDb();
-    const targetDeleteId = removedItem?.id || decodedId || rawId;
-    if (targetDeleteId) await deleteBookingFromFirestore(targetDeleteId);
+  }
+  if (!firestoreDeleted) {
+    return res.status(500).json({ error: "Booking could not be deleted from the database. It is still stored there and may reappear." });
   }
   res.json({
     success: true,
@@ -5484,6 +5606,22 @@ app.put("/api/admin/customers/:id", checkAdminAuth, async (req, res) => {
 });
 app.delete("/api/admin/customers/:id", checkAdminAuth, async (req, res) => {
   const { id } = req.params;
+  const existsInMemory = (db.customers || []).some((c) => c.id === id);
+  if (!existsInMemory) {
+    const fsDb = getFirestoreInstance();
+    let existsInFirestore = false;
+    if (fsDb) {
+      try {
+        const snap = await fsDb.collection("customers").doc(String(id)).get();
+        existsInFirestore = snap.exists;
+      } catch {
+        existsInFirestore = false;
+      }
+    }
+    if (!existsInFirestore) {
+      return res.status(404).json({ error: "Customer not found" });
+    }
+  }
   db.customers = db.customers.filter((c) => c.id !== id);
   saveDb();
   await deleteCustomerFromFirestore(id);
@@ -5498,7 +5636,11 @@ app.post("/api/admin/faqs", checkAdminAuth, async (req, res) => {
     id: `faq-${Date.now()}`,
     question: String(question).trim(),
     answer: String(answer).trim(),
-    category: category || "General"
+    category: category || "General",
+    // The old code never set a status, so a new FAQ had no status at all and
+    // the public filters (which exclude 'unpublished'/'inactive') behaved
+    // inconsistently for it.
+    status: normalizeServiceStatus(req.body.status || "active")
   };
   db.faqs.push(newFaq);
   db.activityLogs.unshift({
@@ -5539,7 +5681,7 @@ app.put("/api/admin/faqs", checkAdminAuth, async (req, res) => {
   res.status(400).json({ error: "Invalid faqs format" });
 });
 app.post("/api/admin/case-studies", checkAdminAuth, async (req, res) => {
-  const { title, customerType, problem, diagnosis, solution, result, deviceInfo } = req.body;
+  const { title, customerType, problem, diagnosis, solution, result, deviceInfo, device, category } = req.body;
   if (!problem || !solution) {
     return res.status(400).json({ error: "Problem and solution are required" });
   }
@@ -5547,12 +5689,17 @@ app.post("/api/admin/case-studies", checkAdminAuth, async (req, res) => {
     id: `case-${Date.now()}`,
     title: title || "On-Site Repair Case",
     customerType: customerType || "Home User",
+    // The old code dropped `category` and `device` (it read `deviceInfo`
+    // only), so a new case study lost its category filter value.
+    category: category || "General",
+    device: device || deviceInfo || "Laptop",
     date: (/* @__PURE__ */ new Date()).toLocaleDateString("en-US", { month: "short", year: "numeric" }),
     problem,
     diagnosis: diagnosis || "",
     solution,
     result: result || "",
-    deviceInfo: deviceInfo || "Laptop"
+    deviceInfo: deviceInfo || device || "Laptop",
+    status: normalizeServiceStatus(req.body.status || "active")
   };
   db.caseStudies.unshift(newCase);
   db.activityLogs.unshift({
@@ -5637,7 +5784,7 @@ app.post("/api/admin/media/upload", uploadRateLimiter, checkAdminAuth, (req, res
     res.status(500).json({ error: "The uploaded file could not be processed. Please try again." });
   }
 });
-app.post("/api/admin/profile-photo", uploadRateLimiter, checkAdminAuth, (req, res) => {
+app.post("/api/admin/profile-photo", uploadRateLimiter, checkAdminAuth, async (req, res) => {
   const { dataUrl, filename } = req.body;
   if (!dataUrl) {
     return res.status(400).json({ error: "No profile photo data provided" });
@@ -5684,6 +5831,7 @@ app.post("/api/admin/profile-photo", uploadRateLimiter, checkAdminAuth, (req, re
       user: "Safiullah (Admin)"
     });
     saveDb();
+    await saveSettingsToFirestore(db.settings);
     res.json({ success: true, photoUrl: finalUrl, settings: db.settings });
   } catch (err) {
     console.error("Profile photo upload error:", err);
@@ -5825,10 +5973,12 @@ app.put("/api/admin/categories", checkAdminAuth, (req, res) => {
   }
   res.status(400).json({ error: "Invalid categories format" });
 });
-app.put("/api/admin/areas", checkAdminAuth, (req, res) => {
+app.put("/api/admin/areas", checkAdminAuth, async (req, res) => {
   const { serviceAreas } = req.body;
   if (Array.isArray(serviceAreas)) {
     db.serviceAreas = serviceAreas;
+    db.settings.serviceAreas = serviceAreas;
+    await saveSettingsToFirestore(db.settings);
     db.activityLogs.unshift({
       id: `log-${Date.now()}`,
       action: "Service Areas Updated",

@@ -1,98 +1,163 @@
 rules_version = '2';
 
+// TechFix Peshawar — Firestore security rules (rewritten 2026-11-28, F7).
+//
+// The old rules were `allow read, write: if true` on EVERY collection plus a
+// catch-all — anyone on the internet could read all bookings/inquiries
+// (names, phones, emails), delete services, or overwrite settings, including
+// the stored admin password and email API keys, with no login at all.
+//
+// Design constraints (verified in the code before writing these rules):
+//  - Public content (services, faq, case studies, page sections, …) is read
+//    by every visitor, so reads stay public; writes need an admin.
+//  - Booking / inquiry forms submit as anonymous visitors, so those
+//    collections allow public CREATE (and read, for the Track Request page).
+//  - The admin panel signs in two ways: Firebase Auth (Strategy 2) or the
+//    server HMAC session (Strategy 1). Only Firebase Auth sessions are
+//    visible to these rules, so admin client writes require one. The admin
+//    mutations in src/utils/api.ts were changed to be server-authoritative
+//    (updateService / toggleServiceStatus / updateBooking / deleteService /
+//    updateInquiryStatus all succeed through the server route, with the
+//    client Firestore write as best-effort sync), and AdminProtectedRoute
+//    best-effort signs the admin into Firebase Auth after a server login,
+//    so the panel keeps working. If an admin action ever fails with
+//    "Missing or insufficient permissions", sign out and sign back in —
+//    that re-establishes the Firebase Auth session.
+//  - Settings are SERVER-ONLY. The Admin SDK bypasses rules, so the server
+//    keeps full access through /api/admin/* and /api/data. No browser client
+//    may read or write settings: settings/site_config used to hold the
+//    plaintext admin password and settings/admin holds the Resend key and
+//    Gmail app password. The public site gets settings from /api/data and
+//    the admin panel from /api/admin/data — the DataContext settings
+//    onSnapshot listener will log a (harmless, caught) permission error
+//    instead of live-updating; reload the page to pick up new settings.
+//  - There is deliberately NO catch-all: anything not listed below is
+//    denied by default.
+
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ─── PUBLIC CONTENT & ADMIN CMS (real-time sync) ─────────────────────────
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    // The admin is a Firebase-Auth user whose email is on the allow-list.
+    // Keep this list in sync with AUTHORIZED_ADMIN_EMAILS in server.ts and
+    // the allow-lists in AdminProtectedRoute.tsx / DataContext.tsx.
+    function isAdmin() {
+      return isSignedIn() && request.auth.token.email in [
+        'techfixpeshawar@gmail.com',
+        'ullahsafiullah117@gmail.com',
+        'sullahjan40@gmail.com',
+        'admin@peshawar-techsupport.pk'
+      ];
+    }
+
+    // ─── PUBLIC CONTENT — public read, admin-only write ────────────────────
 
     match /services/{serviceId} {
-      allow read, write: if true;
-    }
-
-    match /solutions/{solutionId} {
-      allow read, write: if true;
-    }
-
-    match /categories/{categoryId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAdmin();
     }
 
     match /faq/{faqId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAdmin();
     }
 
     match /caseStudies/{caseStudyId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAdmin();
     }
 
     match /page_sections/{sectionId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /solutions/{solutionId} {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /categories/{categoryId} {
+      allow read: if true;
+      allow write: if isAdmin();
     }
 
     match /media/{mediaId} {
-      allow read, write: if true;
+      allow read: if true;
+      allow write: if isAdmin();
     }
 
-    // ─── SETTINGS (admin settings & site config) ────────────────────────────
+    // ─── CUSTOMER SUBMISSIONS ──────────────────────────────────────────────
+    // Anyone may CREATE a booking / inquiry (public forms). Reads stay
+    // public because the Track Request page looks bookings up by reference
+    // ID or phone without a login — that is a known privacy trade-off:
+    // anyone who knows a reference ID or a phone number can see that one
+    // booking. Updates and deletes are admin-only.
 
-    match /settings/{settingId} {
-      allow read, write: if true;
-    }
-
-    // ─── PROBLEM LEADS ──────────────────────────────────────────────────────
-
-    match /problem-leads/{leadId} {
-      allow read, write: if true;
-    }
-
-    // ─── CUSTOMER SUBMISSIONS (bookings, inquiries, requests) ───────────────
-
-    match /bookings/{bookingId} {
-      allow read, write: if true;
+    match /requests/{requestId} {
+      allow create, read: if true;
+      allow update, delete: if isAdmin();
     }
 
     match /serviceRequests/{requestId} {
-      allow read, write: if true;
-    }
-
-    match /requests/{requestId} {
-      allow read, write: if true;
+      allow create, read: if true;
+      allow update, delete: if isAdmin();
     }
 
     match /inquiries/{inquiryId} {
-      allow read, write: if true;
+      allow create, read: if true;
+      allow update, delete: if isAdmin();
     }
 
     match /contacts/{contactId} {
-      allow read, write: if true;
+      allow create, read: if true;
+      allow update, delete: if isAdmin();
     }
 
-    // ─── ADMIN DATA ─────────────────────────────────────────────────────────
+    match /problem-leads/{leadId} {
+      allow create, read: if true;
+      allow update, delete: if isAdmin();
+    }
+
+    match /bookings/{bookingId} {
+      allow read, write: if isAdmin();
+    }
+
+    // ─── ADMIN-ONLY DATA ───────────────────────────────────────────────────
 
     match /customers/{customerId} {
-      allow read, write: if true;
+      allow read, write: if isAdmin();
     }
 
     match /activityLogs/{logId} {
-      allow read, write: if true;
+      allow read, write: if isAdmin();
     }
 
     match /activities/{activityId} {
-      allow read, write: if true;
+      allow read, write: if isAdmin();
     }
 
     match /leads/{leadId} {
-      allow read, write: if true;
+      allow read, write: if isAdmin();
     }
 
+    // An admin may read/write only their own user document.
     match /users/{userId} {
-      allow read, write: if true;
+      allow read, write: if isSignedIn() && request.auth.uid == userId;
     }
 
-    // ─── CATCH-ALL PERMISSIVE FOR APP COLLECTIONS ───────────────────────────
+    // ─── SETTINGS — SERVER ONLY ────────────────────────────────────────────
+    // No browser client may read or write settings. The server (Admin SDK)
+    // bypasses these rules and serves settings through /api/data (public
+    // fields, secrets stripped) and /api/admin/* (admin only).
 
-    match /{document=**} {
-      allow read, write: if true;
+    match /settings/{settingId} {
+      allow read, write: if false;
     }
+
+    // No catch-all: everything else is denied by default.
   }
 }

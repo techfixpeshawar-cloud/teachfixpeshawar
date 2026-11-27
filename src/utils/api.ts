@@ -47,6 +47,43 @@ export function isServiceActiveStatus(status: any): boolean {
   return normalizeServiceStatus(status) === 'active';
 }
 
+// Same canonical vocabulary for FAQs / case studies / problem solutions:
+// 'active' | 'inactive'. The old code let 'PUBLISHED'/'UNPUBLISHED'/
+// 'published'/'unpublished' mix freely, so the public filters (which only
+// excluded lowercase 'unpublished') showed items the admin had unpublished.
+export function normalizeContentStatus(status: any): 'active' | 'inactive' {
+  const s = String(status || 'active').toLowerCase();
+  if (s === 'active' || s === 'published') return 'active';
+  return 'inactive';
+}
+
+export function isContentActiveStatus(status: any): boolean {
+  return normalizeContentStatus(status) === 'active';
+}
+
+// Today's date in Pakistan (Asia/Karachi). `new Date().toISOString()` is
+// UTC: at 00:30 PKT it is still 19:30 UTC the previous day, so a UTC
+// "today" is yesterday for every customer in Peshawar — that is why the
+// booking form's default preferred date showed 2026-11-27 on 2026-11-28.
+// All user-facing default dates must use this, never toISOString().
+export function getTodayPKT(): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Karachi' }).format(new Date());
+}
+
+// Resolve a Firestore document id the way deleteService does: the id an
+// admin row carries may be a `key` or a stale stored id while the document
+// lives under a different id. Direct id -> key -> title. Returns null when
+// nothing is found (callers must throw, never create a document).
+export async function resolveDocId(collectionName: string, id: string, titleField = 'title'): Promise<string | null> {
+  const direct = await getDoc(doc(db, collectionName, id));
+  if (direct.exists()) return direct.id;
+  const byKey = await getDocs(query(collection(db, collectionName), where('key', '==', id)));
+  if (!byKey.empty) return byKey.docs[0].id;
+  const byTitle = await getDocs(query(collection(db, collectionName), where(titleField, '==', id)));
+  if (!byTitle.empty) return byTitle.docs[0].id;
+  return null;
+}
+
 export function getCachedAdminToken(): string {
   if (!adminTokenCache) {
     adminTokenCache = localStorage.getItem('techfix_admin_token') || '';
@@ -80,34 +117,48 @@ export async function fetchInitialData(): Promise<AppDataResponse> {
     console.warn('Backend /api/data fetch note (using resilient fallback cache):', err);
   }
 
-  // Resilient direct Firestore fetch for static environments (Vercel)
+  // Resilient direct Firestore fetch for static environments (Vercel).
+  // allSettled (not all): the settings document is server-only under the
+  // Firestore rules, so its read is denied for visitors — one denied read
+  // must not discard the services/faq/case-studies reads with it.
   try {
-    const [servicesSnap, configSnap, faqSnap, casesSnap, sectionsSnap] = await Promise.all([
+    const [servicesRes, configRes, faqRes, casesRes, sectionsRes] = await Promise.allSettled([
       getDocs(collection(db, 'services')),
       getDoc(doc(db, 'settings', 'site_config')),
       getDocs(collection(db, 'faq')),
       getDocs(collection(db, 'caseStudies')),
       getDocs(collection(db, 'page_sections'))
     ]);
+    const servicesSnap = servicesRes.status === 'fulfilled' ? servicesRes.value : null;
+    const configSnap = configRes.status === 'fulfilled' ? configRes.value : null;
+    const faqSnap = faqRes.status === 'fulfilled' ? faqRes.value : null;
+    const casesSnap = casesRes.status === 'fulfilled' ? casesRes.value : null;
+    const sectionsSnap = sectionsRes.status === 'fulfilled' ? sectionsRes.value : null;
 
-    const services = !servicesSnap.empty
-      ? servicesSnap.docs.map(d => ({ id: d.id, ...d.data() } as ServiceItem))
-      : fallbackAppData.services;
+    // `{ ...d.data(), id: d.id }` — the document id MUST win. The old
+    // `{ id: d.id, ...d.data() }` let a stored `id` field overwrite the real
+    // document id (the exact mismatch that let CMD survive deletion).
+    // Empty Firestore means empty — never fall back to the 9-service seed
+    // (wrong prices, extra Account Access service); the seed is what flashed
+    // on the live /services page.
+    const services = servicesSnap && !servicesSnap.empty
+      ? servicesSnap.docs.map(d => ({ ...d.data(), id: d.id, status: normalizeServiceStatus((d.data() as any).status) } as ServiceItem))
+      : [];
 
-    const settings = configSnap.exists()
+    const settings = configSnap && configSnap.exists()
       ? { ...fallbackAppData.settings, ...configSnap.data() }
       : fallbackAppData.settings;
 
-    const faqs = !faqSnap.empty
-      ? faqSnap.docs.map(d => ({ id: d.id, ...d.data() } as FAQItem))
-      : fallbackAppData.faqs;
+    const faqs = faqSnap && !faqSnap.empty
+      ? faqSnap.docs.map(d => ({ ...d.data(), id: d.id, status: normalizeContentStatus((d.data() as any).status) } as FAQItem))
+      : [];
 
-    const caseStudies = !casesSnap.empty
-      ? casesSnap.docs.map(d => ({ id: d.id, ...d.data() } as CaseStudyItem))
-      : fallbackAppData.caseStudies;
+    const caseStudies = casesSnap && !casesSnap.empty
+      ? casesSnap.docs.map(d => ({ ...d.data(), id: d.id, status: normalizeContentStatus((d.data() as any).status) } as CaseStudyItem))
+      : [];
 
     const pageSections: any = { ...fallbackPageSections };
-    if (!sectionsSnap.empty) {
+    if (sectionsSnap && !sectionsSnap.empty) {
       sectionsSnap.docs.forEach(d => {
         pageSections[d.id] = { ...pageSections[d.id], ...d.data() };
       });
@@ -125,7 +176,10 @@ export async function fetchInitialData(): Promise<AppDataResponse> {
     console.warn('Firestore initial data fetch note:', fsErr);
   }
 
-  return fallbackAppData;
+  // Last-resort fallback keeps static content (settings/areas/page sections)
+  // but NEVER seed entities: showing the 9-service seed with stale prices is
+  // worse than showing an empty list while Firestore is unreachable.
+  return { ...fallbackAppData, services: [], faqs: [], caseStudies: [] };
 }
 
 export const fetchAppData = fetchInitialData;
@@ -146,7 +200,8 @@ export async function submitServiceRequest(
   
   const devType: 'Laptop' | 'Desktop' | 'Other' = 
     payload.deviceType === 'Laptop' ? 'Laptop' :
-    payload.deviceType === 'Desktop' ? 'Desktop' : 'Desktop';
+    payload.deviceType === 'Desktop' ? 'Desktop' :
+    payload.deviceType === 'Other' ? 'Other' : 'Desktop';
 
   const normalizedEmail = extractCustomerEmail(payload);
 
@@ -165,22 +220,61 @@ export async function submitServiceRequest(
     problemDescription: payload.problemDescription || '',
     urgency: payload.urgency || 'Normal',
     containsImportantData: payload.containsImportantData || 'NO',
-    preferredDate: payload.preferredDate || timestamp.split('T')[0],
+    preferredDate: payload.preferredDate || getTodayPKT(),
     preferredTime: payload.preferredTime || 'Morning (9 AM - 12 PM)',
     status: (payload.status as any) || 'NEW',
     createdAt: timestamp,
     updatedAt: timestamp
   } as any;
 
-  // 1. Persist to Firestore collections as primary authoritative source
+  // 1. Validate with the same rules the server enforces, BEFORE writing
+  // anything. The old code wrote Firestore first and only then POSTed, so a
+  // server 400 (missing email etc.) still left an invalid booking saved.
+  if (!booking.fullName || booking.fullName === 'Customer' || !booking.phone || !booking.problemDescription || !normalizedEmail) {
+    throw new Error('Please fill in your name, phone, email and a short description of the problem before submitting.');
+  }
+
+  // 2. POST to the server FIRST: it validates, dedups (2-minute window) and
+  // persists durably, and returns the canonical booking. Only then write the
+  // client Firestore copies, under the server-returned id — never create a
+  // second document, and never show a tracking ID for a request the server
+  // rejected. A duplicate submission returns the ORIGINAL booking (same id),
+  // not a new one. The server also sends the technician alert and the
+  // customer confirmation email, so there is no client email relay here
+  // any more — the old relay sent the technician a SECOND email per booking.
+  let isDuplicate = false;
   try {
-    const reqDocRef = doc(db, 'requests', reqId);
-    const srvReqDocRef = doc(db, 'serviceRequests', reqId);
-    const inqDocRef = doc(db, 'inquiries', `inq-${reqId}`);
+    const res = await fetch('/api/bookings', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(booking)
+    });
+    if (!res.ok) {
+      let detail = '';
+      try { const d = await res.json(); detail = d?.error || d?.message || ''; } catch { /* ignore parse errors */ }
+      throw new Error(detail || `The booking could not be saved (server error ${res.status}). Please try again or message us on WhatsApp.`);
+    }
+    const data = await res.json();
+    if (data && data.booking) {
+      Object.assign(booking, data.booking);
+      isDuplicate = !!data.isDuplicate;
+    }
+  } catch (err: any) {
+    if (err?.message?.includes('could not be saved') || err?.message?.includes('server error')) throw err;
+    throw new Error('Your request could not be saved. Please check your connection and try again, or message us directly on WhatsApp.');
+  }
+
+  // 3. Client Firestore copies (real-time sync for the admin panel). The
+  // server already saved the booking durably, so a failure here is a warning,
+  // not a failed booking.
+  try {
+    const reqDocRef = doc(db, 'requests', booking.id);
+    const srvReqDocRef = doc(db, 'serviceRequests', booking.id);
+    const inqDocRef = doc(db, 'inquiries', `inq-${booking.id}`);
     
     const leadData = {
-      id: `inq-${reqId}`,
-      bookingId: reqId,
+      id: `inq-${booking.id}`,
+      bookingId: booking.id,
       fullName: booking.fullName,
       name: booking.fullName,
       phone: booking.phone,
@@ -193,10 +287,13 @@ export async function submitServiceRequest(
       budget: "Pending On-Site Inspection (From Rs. 500)",
       message: `Problem: ${booking.problemDescription}\nDevice: ${booking.deviceType} ${booking.computerBrandModel || ''}\nPreferred Slot: ${booking.preferredDate} (${booking.preferredTime})\nUrgency: ${booking.urgency}\nCritical Data: ${booking.containsImportantData}`,
       status: 'NEW',
-      emailNotificationStatus: 'sent',
-      emailNotificationSentTo: 'techfixpeshawar@gmail.com',
-      emailNotificationSentAt: timestamp,
-      emailNotificationProvider: 'smtp',
+      // Telemetry starts as 'pending' — the old code hardcoded 'sent' (plus
+      // provider/sentAt) before any email was attempted. The server's own
+      // lead document carries the real send status.
+      emailNotificationStatus: 'pending',
+      emailNotificationSentTo: '',
+      emailNotificationSentAt: '',
+      emailNotificationProvider: '',
       createdAt: timestamp,
       preferredDate: booking.preferredDate,
       preferredTime: booking.preferredTime,
@@ -212,37 +309,15 @@ export async function submitServiceRequest(
       setDoc(inqDocRef, leadData, { merge: true })
     ]);
   } catch (fsErr) {
-    console.warn('Firestore primary write note:', fsErr);
-  }
-
-  // 2. Submit to API backend if available
-  try {
-    const res = await fetch('/api/bookings', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(booking)
-    });
-    if (res.ok) {
-      const data = await res.json();
-      if (data && data.booking) {
-        Object.assign(booking, data.booking);
-      }
-    }
-  } catch (err) {
-    console.warn('Backend /api/bookings post note:', err);
-  }
-
-  // 3. Trigger email notification non-blockingly
-  try {
-    await sendServiceNotificationEmail(booking);
-  } catch (mailErr) {
-    console.warn('Email notification dispatch note:', mailErr);
+    console.warn('Firestore booking sync note (server already saved it):', fsErr);
   }
 
   return {
     success: true,
     booking,
-    message: `Your service request (${reqId}) has been registered! Safiullah will contact you shortly.`
+    message: isDuplicate
+      ? `This request was already registered as (${booking.id}) — Safiullah will contact you shortly.`
+      : `Your service request (${booking.id}) has been registered! Safiullah will contact you shortly.`
   };
 }
 
@@ -260,12 +335,13 @@ export async function submitCustomerInquiry(inquiry: {
   const inqId = `inq-${Date.now()}`;
   const timestamp = new Date().toISOString();
 
-  // 1. Try sending via backend API
+  // 1. Try sending via backend API. Pass our id: the server dedups on
+  // req.body.id, so a retry / double-tap cannot create a second inquiry.
   try {
     const res = await fetch('/api/inquiries', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(inquiry)
+      body: JSON.stringify({ ...inquiry, id: inqId })
     });
     if (res.ok) {
       const data = await res.json();
@@ -276,6 +352,7 @@ export async function submitCustomerInquiry(inquiry: {
   }
 
   // 2. Persist to Firestore
+  let firestoreSaved = false;
   try {
     const inqRef = doc(db, 'inquiries', inqId);
     const srvRef = doc(db, 'serviceRequests', inqId);
@@ -295,20 +372,36 @@ export async function submitCustomerInquiry(inquiry: {
       createdAt: timestamp,
       status: 'NEW'
     };
-    await Promise.allSettled([
+    const settled = await Promise.allSettled([
       setDoc(inqRef, inqData, { merge: true }),
       setDoc(srvRef, inqData, { merge: true })
     ]);
+    firestoreSaved = settled.some((r) => r.status === 'fulfilled');
   } catch (e) {
     console.warn('Firestore inquiry sync note:', e);
   }
 
-  // 3. Dispatch notification email
+  // 3. Dispatch notification email (fallback path only — the /api/inquiries
+  // POST above already sends it server-side when it succeeds). Report the
+  // honest outcome: the inquiry is saved, but the email may have failed.
+  let emailOk = false;
   try {
-    await sendCustomerInquiryEmail(inquiry);
+    const emailRes = await sendCustomerInquiryEmail(inquiry);
+    emailOk = !!emailRes?.success;
   } catch (e) {}
 
-  return { success: true, message: 'Your query has been sent to Safiullah via email!' };
+  // Honest result: the backend POST above already returned early on success,
+  // so reaching here means it failed — only report success if Firestore saved it.
+  if (!firestoreSaved) {
+    throw new Error('Your query could not be sent. Please check your connection and try again, or message us directly on WhatsApp.');
+  }
+
+  return {
+    success: true,
+    message: emailOk
+      ? 'Your query has been sent to Safiullah via email!'
+      : 'Your query has been saved, but the confirmation email could not be sent right now — please also message us on WhatsApp so we see it quickly.'
+  };
 }
 
 /**
@@ -321,33 +414,89 @@ export async function checkBookingStatus(idOrPhone: string): Promise<ServiceRequ
     throw new Error('Please enter a valid Reference ID or Phone Number.');
   }
 
-  // 1. Direct document lookup by ID in 'serviceRequests'
-  try {
-    const srvSnap = await getDoc(doc(db, 'serviceRequests', clean));
-    if (srvSnap.exists()) {
-      return { id: srvSnap.id, ...srvSnap.data() } as ServiceRequest;
-    }
-  } catch (e) {
-    console.warn('Firestore serviceRequests getDoc check:', e);
+  // An ID-shaped input (REQ-… / PSH-… / LEAD-PRB-… / INQ-…) is a document
+  // id, not a phone number — the phone sweep below (dozens of sequential
+  // Firestore queries) can never match it, so skip it entirely. That sweep
+  // is also why Track Request took 5–10s: every miss ran up to 4 phone
+  // variants × 4 collection queries sequentially.
+  const isIdShaped = /^(REQ|PSH|LEAD-PRB|INQ)-/i.test(clean);
+
+  // 1–3. Direct document lookups by ID — run in parallel, not one by one.
+  // A miss in 'serviceRequests' must not cost a round-trip before 'requests'
+  // or 'inquiries' are even tried.
+  const idLookups = await Promise.allSettled([
+    getDoc(doc(db, 'serviceRequests', clean)),
+    getDoc(doc(db, 'requests', clean)),
+    getDoc(doc(db, 'inquiries', clean)),
+  ]);
+  const [srvSnap, reqSnap, inqSnap] = idLookups.map((r) =>
+    r.status === 'fulfilled' ? r.value : null,
+  );
+  if (srvSnap?.exists()) {
+    return { id: srvSnap.id, ...srvSnap.data() } as ServiceRequest;
+  }
+  if (reqSnap?.exists()) {
+    return { id: reqSnap.id, ...reqSnap.data() } as ServiceRequest;
+  }
+  if (inqSnap?.exists()) {
+    const d = inqSnap.data();
+    return {
+      id: inqSnap.id,
+      fullName: d.fullName || d.name || 'Customer',
+      phone: d.phone || '',
+      whatsapp: d.whatsapp || d.phone || '',
+      area: d.area || 'Peshawar',
+      deviceType: d.deviceType || 'Laptop / Desktop',
+      computerBrandModel: d.deviceType || '',
+      serviceRequired: d.problemTitle || d.service || 'Diagnostic & Technical Review',
+      problemDescription: d.problemDescription || d.message || '',
+      preferredDate: d.preferredDate || 'As soon as possible',
+      preferredTime: d.preferredTime || 'Standard Hours',
+      urgency: d.urgency === 'urgent' ? 'Urgent' : 'Normal',
+      containsImportantData: 'NO',
+      status: (d.status || 'NEW').toUpperCase() as any,
+      createdAt: d.createdAt || new Date().toISOString(),
+      technicianNotes: d.technicianNotes || ''
+    } as ServiceRequest;
   }
 
-  // 2. Direct document lookup by ID in 'requests'
+  // 4. Query by phone or whatsapp numbers across serviceRequests, requests, and inquiries.
+  // Phone numbers are stored in different formats (0300…, 92300…, +92300…),
+  // so try every canonical variant — the old code only tried the raw input
+  // and a space/dash-stripped copy, and missed most bookings.
+  // Skipped for ID-shaped input (see above). All variant × collection
+  // queries run in parallel; the first hit wins.
+  if (!isIdShaped) {
   try {
-    const reqSnap = await getDoc(doc(db, 'requests', clean));
-    if (reqSnap.exists()) {
-      return { id: reqSnap.id, ...reqSnap.data() } as ServiceRequest;
+    const digits = clean.replace(/\D/g, '');
+    const variants = new Set<string>([clean, digits].filter(Boolean));
+    if (digits.startsWith('92') && digits.length === 12) {
+      variants.add('0' + digits.slice(2));
+      variants.add('+' + digits);
+    } else if (digits.startsWith('0') && digits.length === 11) {
+      variants.add('92' + digits.slice(1));
+      variants.add('+92' + digits.slice(1));
     }
-  } catch (e) {
-    console.warn('Firestore requests getDoc check:', e);
-  }
+    const phoneCandidates = Array.from(variants);
 
-  // 3. Direct document lookup by ID in 'inquiries' (Supports Problem Leads LEAD-PRB-* and Inquiries INQ-*)
-  try {
-    const inqSnap = await getDoc(doc(db, 'inquiries', clean));
-    if (inqSnap.exists()) {
-      const d = inqSnap.data();
+    const phoneQueries: Array<Promise<{ snap: any; kind: 'request' | 'inquiry' }>> = [];
+    for (const phone of phoneCandidates) {
+      phoneQueries.push(
+        getDocs(query(collection(db, 'serviceRequests'), where('phone', '==', phone))).then((snap) => ({ snap, kind: 'request' as const })).catch(() => null as any),
+        getDocs(query(collection(db, 'serviceRequests'), where('whatsapp', '==', phone))).then((snap) => ({ snap, kind: 'request' as const })).catch(() => null as any),
+        getDocs(query(collection(db, 'requests'), where('phone', '==', phone))).then((snap) => ({ snap, kind: 'request' as const })).catch(() => null as any),
+        getDocs(query(collection(db, 'inquiries'), where('phone', '==', phone))).then((snap) => ({ snap, kind: 'inquiry' as const })).catch(() => null as any),
+      );
+    }
+    const results = await Promise.all(phoneQueries);
+    for (const hit of results) {
+      if (!hit?.snap || hit.snap.empty) continue;
+      const d = hit.snap.docs[0].data();
+      if (hit.kind === 'request') {
+        return { ...d, id: hit.snap.docs[0].id } as ServiceRequest;
+      }
       return {
-        id: inqSnap.id,
+        id: hit.snap.docs[0].id,
         fullName: d.fullName || d.name || 'Customer',
         phone: d.phone || '',
         whatsapp: d.whatsapp || d.phone || '',
@@ -366,59 +515,8 @@ export async function checkBookingStatus(idOrPhone: string): Promise<ServiceRequ
       } as ServiceRequest;
     }
   } catch (e) {
-    console.warn('Firestore inquiries getDoc check:', e);
-  }
-
-  // 4. Query by phone or whatsapp numbers across serviceRequests, requests, and inquiries
-  try {
-    const normalizedPhone = clean.replace(/[\s\-()]/g, '');
-    const phoneCandidates = Array.from(new Set([clean, normalizedPhone].filter(Boolean)));
-
-    for (const phone of phoneCandidates) {
-      const q1 = query(collection(db, 'serviceRequests'), where('phone', '==', phone));
-      const snap1 = await getDocs(q1);
-      if (!snap1.empty) {
-        return { id: snap1.docs[0].id, ...snap1.docs[0].data() } as ServiceRequest;
-      }
-
-      const q2 = query(collection(db, 'serviceRequests'), where('whatsapp', '==', phone));
-      const snap2 = await getDocs(q2);
-      if (!snap2.empty) {
-        return { id: snap2.docs[0].id, ...snap2.docs[0].data() } as ServiceRequest;
-      }
-
-      const q3 = query(collection(db, 'requests'), where('phone', '==', phone));
-      const snap3 = await getDocs(q3);
-      if (!snap3.empty) {
-        return { id: snap3.docs[0].id, ...snap3.docs[0].data() } as ServiceRequest;
-      }
-
-      const q4 = query(collection(db, 'inquiries'), where('phone', '==', phone));
-      const snap4 = await getDocs(q4);
-      if (!snap4.empty) {
-        const d = snap4.docs[0].data();
-        return {
-          id: snap4.docs[0].id,
-          fullName: d.fullName || d.name || 'Customer',
-          phone: d.phone || '',
-          whatsapp: d.whatsapp || d.phone || '',
-          area: d.area || 'Peshawar',
-          deviceType: d.deviceType || 'Laptop / Desktop',
-          computerBrandModel: d.deviceType || '',
-          serviceRequired: d.problemTitle || d.service || 'Diagnostic & Technical Review',
-          problemDescription: d.problemDescription || d.message || '',
-          preferredDate: d.preferredDate || 'As soon as possible',
-          preferredTime: d.preferredTime || 'Standard Hours',
-          urgency: d.urgency === 'urgent' ? 'Urgent' : 'Normal',
-          containsImportantData: 'NO',
-          status: (d.status || 'NEW').toUpperCase() as any,
-          createdAt: d.createdAt || new Date().toISOString(),
-          technicianNotes: d.technicianNotes || ''
-        } as ServiceRequest;
-      }
-    }
-  } catch (e) {
     console.warn('Firestore phone lookup query note:', e);
+  }
   }
 
   // 5. Check backend API if available
@@ -463,35 +561,41 @@ export async function verifyAdminPassword(password: string): Promise<boolean> {
 
 export async function updateAdminPassword(newPassword: string): Promise<{ success: boolean; message: string }> {
   const clean = (newPassword || '').toString().trim();
-  if (!clean || clean.length < 4) {
-    throw new Error('Password must be at least 4 characters long.');
+  if (!clean || clean.length < 6) {
+    throw new Error('Password must be at least 6 characters long.');
   }
 
   // SECURITY: the password is changed ONLY through the server endpoint
-  // (/api/admin/change-password, which stores it server-side). It must never
-  // be written to Firestore `settings/site_config` — that document is read by
-  // every public visitor (fetchInitialData / DataContext settings listener),
-  // so the old code published the admin password to the whole internet.
-  // The old localStorage copy (`techfix_custom_admin_password`) was never
-  // read anywhere, so it is not written either.
+  // (/api/admin/change-password, which stores it server-side in the
+  // Firestore settings/admin doc and in memory). It must never be written
+  // to Firestore `settings/site_config` — that document is read by every
+  // public visitor, so the old code published the admin password to the
+  // whole internet. The old localStorage copy was never read anywhere.
+  // NOTE: the server requires >= 6 chars. The old client minimum of 4 let
+  // a 4-5 char password "succeed" in the UI while the server rejected it —
+  // and the response was never checked — so the admin could be locked out
+  // of the new password. Both are fixed here.
   const token = getCachedAdminToken();
-  try {
-    await fetch('/api/admin/change-password', {
-      method: 'POST',
-      headers: { 
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}` 
-      },
-      body: JSON.stringify({ newPassword: clean })
-    });
-  } catch (err) {}
+  const res = await fetch('/api/admin/change-password', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify({ newPassword: clean })
+  });
+  if (!res.ok) {
+    let detail = '';
+    try { const d = await res.json(); detail = d?.error || d?.message || ''; } catch { /* ignore */ }
+    throw new Error(detail || `Password change failed (server error ${res.status}). Your old password still works — please try again.`);
+  }
 
   // Log activity non-blockingly
   try {
-    await addActivityLog('Password Updated', 'Admin security password changed. Backup passwords disabled.');
+    await addActivityLog('Password Updated', 'Admin security password changed.');
   } catch (e) {}
 
-  return { success: true, message: 'Password updated successfully! Backup passwords have been disabled.' };
+  return { success: true, message: 'Password updated successfully!' };
 }
 
 export const adminLogin = verifyAdminPassword;
@@ -511,7 +615,8 @@ export async function fetchAdminData(): Promise<AdminDataResponse> {
       custSnap,
       mediaSnap,
       configSnap,
-      sectionsSnap
+      sectionsSnap,
+      solutionsSnap
     ] = await Promise.all([
       getDocs(collection(db, 'services')),
       getDocs(collection(db, 'faq')),
@@ -521,34 +626,51 @@ export async function fetchAdminData(): Promise<AdminDataResponse> {
       getDocs(collection(db, 'customers')),
       getDocs(collection(db, 'media')),
       getDoc(doc(db, 'settings', 'site_config')),
-      getDocs(collection(db, 'page_sections'))
+      getDocs(collection(db, 'page_sections')),
+      getDoc(doc(db, 'settings', 'problem_solutions'))
     ]);
 
-    const services: ServiceItem[] = !servicesSnap.empty 
-      ? servicesSnap.docs.map(d => ({ id: d.id, ...d.data() } as ServiceItem))
-      : fallbackAppData.services;
+    const services: ServiceItem[] = !servicesSnap.empty
+      ? servicesSnap.docs.map(d => ({ ...d.data(), id: d.id, status: normalizeServiceStatus((d.data() as any).status) } as ServiceItem))
+      : [];
 
     services.sort((a, b) => (typeof a.order === 'number' ? a.order : 99) - (typeof b.order === 'number' ? b.order : 99));
 
     const faqs: FAQItem[] = !faqSnap.empty
-      ? faqSnap.docs.map(d => ({ id: d.id, ...d.data() } as FAQItem))
-      : fallbackAppData.faqs;
+      ? faqSnap.docs.map(d => ({ ...d.data(), id: d.id, status: normalizeContentStatus((d.data() as any).status) } as FAQItem))
+      : [];
 
     const caseStudies: CaseStudyItem[] = !casesSnap.empty
-      ? casesSnap.docs.map(d => ({ id: d.id, ...d.data() } as CaseStudyItem))
-      : fallbackAppData.caseStudies;
+      ? casesSnap.docs.map(d => ({ ...d.data(), id: d.id, status: normalizeContentStatus((d.data() as any).status) } as CaseStudyItem))
+      : [];
 
-    const inquiries: LeadInquiry[] = !inqSnap.empty
+    // Inquiries are real customer queries only. Problem leads (type
+    // 'problem-lead' / LEAD-PRB-* ids) belong in their own admin tab, and
+    // the per-booking shadow leads (inq-REQ-*, carrying a bookingId) are the
+    // same request already shown in Bookings. The old code listed all three
+    // together, so one booking appeared twice and problem leads were
+    // invisible in their own tab (fetchAdminProblemLeads was never called).
+    // Also note the mapper order: `{ ...inqData, id: d.id }` — the document
+    // id must win over a stored `id` field (the CMD id-mismatch bug class).
+    const allInquiries: LeadInquiry[] = !inqSnap.empty
       ? inqSnap.docs.map(d => {
           const inqData = d.data();
           const inqEmail = extractCustomerEmail(inqData);
           return {
-            id: d.id,
             ...inqData,
+            id: d.id,
             email: inqEmail || inqData.email || ''
           } as LeadInquiry;
         })
       : [];
+    const problemLeads: ProblemLead[] = allInquiries.filter((i: any) =>
+      i.type === 'problem-lead' || String(i.id || '').startsWith('LEAD-PRB-')
+    ) as unknown as ProblemLead[];
+    const inquiries: LeadInquiry[] = allInquiries.filter((i: any) =>
+      i.type !== 'problem-lead' &&
+      !String(i.id || '').startsWith('LEAD-PRB-') &&
+      !i.bookingId
+    );
 
     const inqDocs = !inqSnap.empty ? inqSnap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
     const custDocs = !custSnap.empty ? custSnap.docs.map(d => ({ id: d.id, ...d.data() })) : [];
@@ -609,11 +731,11 @@ export async function fetchAdminData(): Promise<AdminDataResponse> {
       : [];
 
     const customers: Customer[] = !custSnap.empty
-      ? custSnap.docs.map(d => ({ id: d.id, ...d.data() } as Customer))
+      ? custSnap.docs.map(d => ({ ...d.data(), id: d.id } as Customer))
       : [];
 
     const media: MediaItem[] = !mediaSnap.empty
-      ? mediaSnap.docs.map(d => ({ id: d.id, ...d.data() } as MediaItem))
+      ? mediaSnap.docs.map(d => ({ ...d.data(), id: d.id } as MediaItem))
       : [];
 
     let settings: SiteSettings = configSnap.exists()
@@ -654,6 +776,13 @@ export async function fetchAdminData(): Promise<AdminDataResponse> {
       });
     }
 
+    // Problem solutions live in the settings/problem_solutions doc
+    // ({ items: [...] }), not in a collection.
+    const problemSolutions: ProblemSolutionItem[] =
+      (solutionsSnap && solutionsSnap.exists() && Array.isArray((solutionsSnap.data() as any)?.items))
+        ? (solutionsSnap.data() as any).items
+        : [];
+
     return {
       settings,
       services,
@@ -662,6 +791,8 @@ export async function fetchAdminData(): Promise<AdminDataResponse> {
       caseStudies,
       bookings,
       inquiries,
+      problemLeads,
+      problemSolutions,
       customers,
       media,
       activityLogs: [],
@@ -687,12 +818,14 @@ export async function fetchAdminData(): Promise<AdminDataResponse> {
 
   return {
     settings: fallbackAppData.settings,
-    services: fallbackAppData.services,
+    services: [],
     serviceAreas: fallbackAppData.serviceAreas,
-    faqs: fallbackAppData.faqs,
-    caseStudies: fallbackAppData.caseStudies,
+    faqs: [],
+    caseStudies: [],
     bookings: [],
     inquiries: [],
+    problemLeads: [],
+    problemSolutions: [],
     customers: [],
     media: [],
     activityLogs: [],
@@ -710,41 +843,66 @@ export async function fetchAdminBookings(): Promise<ServiceRequest[]> {
 // ----------------- SERVICES -----------------
 export async function createService(service: Partial<ServiceItem>): Promise<{ success: boolean; service: ServiceItem }> {
   const token = getCachedAdminToken();
-  const id = service.id || `srv-${Date.now()}`;
-  const newService: ServiceItem = {
-    id,
-    key: service.key || id,
-    title: service.title || 'New Service',
-    shortDesc: service.shortDesc || '',
-    fullDesc: service.fullDesc || '',
-    priceStarting: service.priceStarting || 'Rs. 500',
-    turnaround: service.turnaround || '30 - 60 Mins',
-    icon: service.icon || 'Wrench',
-    status: service.status || 'active',
-    order: service.order || 1
-  };
+  const status = normalizeServiceStatus(service.status || 'active');
 
+  // The SERVER is authoritative and generates the id. The old code generated
+  // its own id AND let the server generate a second one, then wrote a
+  // document under the client id whose stored `id` field was the server's —
+  // so every "Add Service" created TWO live services with the same title,
+  // and planted the exact id mismatch that let CMD survive deletion.
+  let serverService: ServiceItem | null = null;
   try {
     const res = await fetch('/api/admin/services', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify(service)
+      body: JSON.stringify({ ...service, status })
     });
     if (res.ok) {
       const data = await res.json();
-      if (data && data.service) Object.assign(newService, data.service);
+      if (data && data.service) serverService = data.service;
+    } else {
+      console.warn('Backend createService returned non-OK:', res.status);
     }
   } catch (err) {
     console.warn('Backend createService note (using Firestore write):', err);
   }
 
+  // One document id, used everywhere: the server's when it saved, otherwise
+  // a client id. All form fields are copied — the old code dropped
+  // priceNote, workflow, warningNote, diagnosticSteps and customIcon from
+  // the client document, so a new service's public card lost them.
+  const id = serverService?.id || service.id || `srv-${Date.now()}`;
+  const newService: ServiceItem = {
+    id,
+    key: serverService?.key || service.key || id,
+    title: service.title || 'New Service',
+    shortDesc: service.shortDesc || '',
+    fullDesc: service.fullDesc || '',
+    priceStarting: service.priceStarting || 'Rs. 500',
+    priceNote: service.priceNote,
+    turnaround: service.turnaround || '30 - 60 Mins',
+    icon: service.icon || 'Wrench',
+    customIcon: (service as any).customIcon,
+    status,
+    order: serverService?.order || service.order || 1,
+    workflow: (service as any).workflow,
+    warningNote: (service as any).warningNote,
+    diagnosticSteps: (service as any).diagnosticSteps
+  };
+
+  let firestoreOk = false;
   try {
     await setDoc(doc(db, 'services', id), {
       ...newService,
       updatedAt: new Date().toISOString()
     }, { merge: true });
+    firestoreOk = true;
   } catch (fsErr) {
     console.warn('Firestore service sync note:', fsErr);
+  }
+
+  if (!serverService && !firestoreOk) {
+    throw new Error('Could not create the service. Please check your connection and try again.');
   }
 
   return { success: true, service: newService };
@@ -757,33 +915,57 @@ export async function updateService(id: string, updates: Partial<ServiceItem>): 
   if (typeof updates.status !== 'undefined') {
     updates = { ...updates, status: normalizeServiceStatus(updates.status) };
   }
+  // The SERVER is authoritative: it writes through the Admin SDK, which
+  // bypasses Firestore rules. The client Firestore write below is only a
+  // real-time sync nicety — if the server already saved it, a denied or
+  // failed client write must not surface as an error to the admin. (This is
+  // what lets the Firestore rules require an authenticated admin for writes
+  // without locking out admins signed in via the server HMAC session.)
+  let serverOk = false;
   try {
-    await fetch(`/api/admin/services/${id}`, {
+    const res = await fetch(`/api/admin/services/${id}`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(updates)
     });
+    serverOk = res.ok;
+    if (!res.ok) console.warn('Backend updateService returned non-OK:', res.status);
   } catch (err) {
     console.warn('Backend updateService note (using Firestore write):', err);
   }
 
   let finalService: any = { id, ...updates };
 
+  // Resolve the real document id (direct id -> key -> title), the same way
+  // deleteService does — an admin row may carry a key while the document
+  // lives under a different id, and editing must not fail (or resurrect a
+  // blank doc) in that case.
+  const realServiceId = (await resolveDocId('services', id).catch(() => null)) || id;
+
   try {
-    const sRef = doc(db, 'services', id);
+    const sRef = doc(db, 'services', realServiceId);
     const sSnap = await getDoc(sRef);
     if (sSnap.exists()) {
-      finalService = { ...sSnap.data(), ...updates, id, updatedAt: new Date().toISOString() };
-      await updateDoc(sRef, {
-        ...updates,
-        updatedAt: new Date().toISOString()
-      });
-    } else {
+      finalService = { ...sSnap.data(), ...updates, id: realServiceId, updatedAt: new Date().toISOString() };
+      try {
+        await updateDoc(sRef, {
+          ...updates,
+          updatedAt: new Date().toISOString()
+        });
+      } catch (syncErr: any) {
+        if (serverOk) {
+          console.warn('Firestore service sync note (server already saved it):', syncErr);
+        } else {
+          throw new Error(`Failed to update service: ${syncErr?.message || syncErr}`);
+        }
+      }
+    } else if (!serverOk) {
       // Do NOT create a new document here. Previously this branch created a
       // blank service titled "Service" (Rs. 500, 30-60 mins) with this id —
       // that is how clicking Archive/Unpublish on CMD kept resurrecting a
-      // deleted "Service" card. If the document is not in Firestore, the
-      // admin row is pointing at the wrong id; fail loudly instead.
+      // deleted "Service" card. If the document is not in Firestore and the
+      // server did not save it either, the admin row is pointing at the
+      // wrong id; fail loudly instead.
       throw new Error(
         `Service "${id}" was not found in the database, so its status was not changed. ` +
         `It may exist under a different ID — delete or edit it directly in Firebase Console > Firestore > services.`
@@ -791,8 +973,12 @@ export async function updateService(id: string, updates: Partial<ServiceItem>): 
     }
   } catch (fsErr: any) {
     if (fsErr?.message?.includes('was not found in the database')) throw fsErr;
-    console.warn('Firestore service update note:', fsErr);
-    throw new Error(`Failed to update service: ${fsErr?.message || fsErr}`);
+    if (serverOk) {
+      console.warn('Firestore service update note (server already saved it):', fsErr);
+    } else {
+      console.warn('Firestore service update note:', fsErr);
+      throw new Error(`Failed to update service: ${fsErr?.message || fsErr}`);
+    }
   }
 
   return {
@@ -896,39 +1082,47 @@ export async function toggleServiceStatus(id: string, currentStatus?: string): P
   let newStatus: 'active' | 'inactive' = 'inactive';
   let serviceData: any = null;
 
+  // Read the current status first (reads of public services are allowed),
+  // then let the SERVER do the write — it uses the Admin SDK, which bypasses
+  // Firestore rules. The client write below is only a real-time sync nicety
+  // and must not throw when the server already saved the change (this is
+  // what lets the Firestore rules require an authenticated admin for writes
+  // without locking out admins signed in via the server HMAC session).
+  let docFound = false;
+  const realServiceId = (await resolveDocId('services', id).catch(() => null)) || id;
   try {
-    const sDocRef = doc(db, 'services', id);
+    const sDocRef = doc(db, 'services', realServiceId);
     const sSnap = await getDoc(sDocRef);
     if (sSnap.exists()) {
+      docFound = true;
       const existing = sSnap.data();
       const cur = normalizeServiceStatus(currentStatus || existing.status || 'active');
       newStatus = cur === 'active' ? 'inactive' : 'active';
       serviceData = {
         ...existing,
-        id,
+        id: realServiceId,
         status: newStatus,
         updatedAt: new Date().toISOString()
       };
-      await updateDoc(sDocRef, {
-        status: newStatus,
-        updatedAt: new Date().toISOString()
-      });
     } else {
-      // Do NOT create a blank "Service" document here — that is how a
-      // missing record kept coming back as a Rs. 500 "Service" card.
-      throw new Error(
-        `Service "${id}" was not found in the database, so its status was not changed.`
-      );
+      // No document under this id — do not create one (that is how a missing
+      // record kept coming back as a blank Rs. 500 "Service" card). Fall back
+      // to the caller's currentStatus to compute the toggle and let the
+      // server decide; if the server cannot find it either, fail loudly.
+      const cur = normalizeServiceStatus(currentStatus || 'active');
+      newStatus = cur === 'active' ? 'inactive' : 'active';
     }
-  } catch (fsErr: any) {
-    if (fsErr?.message?.includes('was not found in the database')) throw fsErr;
-    console.warn('Firestore toggleServiceStatus sync note:', fsErr);
-    throw new Error(`Failed to change service status: ${fsErr?.message || fsErr}`);
+  } catch (readErr: any) {
+    if (readErr?.message?.includes('was not found in the database')) throw readErr;
+    console.warn('Firestore toggleServiceStatus read note:', readErr);
+    const cur = normalizeServiceStatus(currentStatus || 'active');
+    newStatus = cur === 'active' ? 'inactive' : 'active';
   }
 
-  // Also sync with server endpoint if backend server is running
+  // Server toggle (authoritative)
+  let serverOk = false;
   try {
-    await fetch(`/api/admin/services/${id}/toggle`, {
+    const res = await fetch(`/api/admin/services/${id}/toggle`, {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
@@ -936,22 +1130,38 @@ export async function toggleServiceStatus(id: string, currentStatus?: string): P
       },
       body: JSON.stringify({ status: newStatus })
     });
-  } catch (err) {}
+    serverOk = res.ok;
+    if (!res.ok) console.warn('Backend toggleServiceStatus returned non-OK:', res.status);
+  } catch (err) {
+    console.warn('Backend toggleServiceStatus note:', err);
+  }
 
+  // Client sync — best effort only.
+  if (docFound) {
+    try {
+      await updateDoc(doc(db, 'services', realServiceId), {
+        status: newStatus,
+        updatedAt: new Date().toISOString()
+      });
+    } catch (syncErr: any) {
+      if (serverOk) {
+        console.warn('Firestore toggleServiceStatus sync note (server already saved it):', syncErr);
+      } else {
+        throw new Error(`Failed to change service status: ${syncErr?.message || syncErr}`);
+      }
+    }
+  } else if (!serverOk) {
+    throw new Error(
+      `Service "${id}" was not found in the database, so its status was not changed.`
+    );
+  }
+
+  // Never fabricate a blank "Service / Rs. 500" object: the old fallback
+  // was unreachable (the null branch throws above) and, if ever reached,
+  // would resurrect exactly the blank card the delete fix removed.
   return {
     success: true,
-    service: serviceData || {
-      id,
-      key: id,
-      title: 'Service',
-      shortDesc: '',
-      fullDesc: '',
-      priceStarting: 'Rs. 500',
-      turnaround: '30 - 60 Mins',
-      icon: 'Wrench',
-      status: newStatus,
-      order: 1
-    }
+    service: serviceData || ({ id: realServiceId, status: newStatus } as ServiceItem)
   };
 }
 
@@ -971,13 +1181,16 @@ export async function archiveService(id: string): Promise<{ success: boolean; se
 
 export async function reorderServices(serviceIds: string[]): Promise<any> {
   const token = getCachedAdminToken();
-  try {
-    await fetch('/api/admin/services/reorder', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ serviceIds })
-    });
-  } catch (err) {}
+  const res = await fetch('/api/admin/services/reorder', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ serviceIds })
+  });
+  if (!res.ok) {
+    let detail = '';
+    try { const d = await res.json(); detail = d?.error || ''; } catch { /* ignore */ }
+    throw new Error(detail || `Could not save the new service order (server error ${res.status}). The order on the website is unchanged.`);
+  }
   return { success: true };
 }
 
@@ -989,6 +1202,7 @@ export async function createBooking(booking: Partial<ServiceRequest>): Promise<{
 export async function updateBooking(id: string, updates: Partial<ServiceRequest>): Promise<{ success: boolean; booking: ServiceRequest }> {
   const token = getCachedAdminToken();
   let serverBooking: ServiceRequest | null = null;
+  let serverOk = false;
 
   // Sanitize updates to prevent wiping out existing customer email with empty strings
   const cleanUpdates: any = { ...updates };
@@ -1011,24 +1225,32 @@ export async function updateBooking(id: string, updates: Partial<ServiceRequest>
       body: JSON.stringify(cleanUpdates)
     });
     if (res.ok) {
+      serverOk = true;
       const data = await res.json();
       if (data?.booking) serverBooking = data.booking;
     }
   } catch (err) {}
 
+  // Client sync: write ALL THREE collections (requests, serviceRequests,
+  // bookings) — the old code wrote only two, so the bookings copy went
+  // stale whenever the server call failed.
+  let firestoreOk = false;
   try {
     const updatedAt = new Date().toISOString();
-    await Promise.allSettled([
+    const settled = await Promise.allSettled([
       setDoc(doc(db, 'requests', id), { ...cleanUpdates, id, updatedAt }, { merge: true }),
-      setDoc(doc(db, 'serviceRequests', id), { ...cleanUpdates, id, updatedAt }, { merge: true })
+      setDoc(doc(db, 'serviceRequests', id), { ...cleanUpdates, id, updatedAt }, { merge: true }),
+      setDoc(doc(db, 'bookings', id), { ...cleanUpdates, id, updatedAt }, { merge: true })
     ]);
+    firestoreOk = settled.some((r) => r.status === 'fulfilled');
   } catch (e) {}
 
   if (serverBooking) {
     return { success: true, booking: serverBooking };
   }
 
-  // Fallback: load existing document from Firestore so we never wipe out fields
+  // Fallback: load the REAL document from Firestore so we never wipe out
+  // fields — and never fabricate a booking out of just the updates.
   try {
     const snap = await getDoc(doc(db, 'requests', id));
     if (snap.exists()) {
@@ -1036,13 +1258,10 @@ export async function updateBooking(id: string, updates: Partial<ServiceRequest>
     }
   } catch (e) {}
 
-  return {
-    success: true,
-    booking: {
-      ...cleanUpdates,
-      id
-    } as ServiceRequest
-  };
+  if (!serverOk && !firestoreOk) {
+    throw new Error('Could not save the booking changes. Please check your connection and try again.');
+  }
+  throw new Error('Could not load the updated booking. Please refresh the bookings list.');
 }
 
 export async function updateBookingStatus(
@@ -1102,7 +1321,8 @@ export async function confirmBookingAppointment(
     }
     await Promise.allSettled([
       setDoc(doc(firestoreDb, 'requests', id), patch, { merge: true }),
-      setDoc(doc(firestoreDb, 'serviceRequests', id), patch, { merge: true })
+      setDoc(doc(firestoreDb, 'serviceRequests', id), patch, { merge: true }),
+      setDoc(doc(firestoreDb, 'bookings', id), patch, { merge: true })
     ]);
   } catch (_) {
     // Non-fatal: the server already persisted the change
@@ -1174,6 +1394,7 @@ export async function confirmInquiryAppointment(
 ): Promise<{ success: boolean; inquiry: any; booking?: any; emailDelivery?: any; message?: string }> {
   const token = getCachedAdminToken();
   let backendResult: any = null;
+  let serverOk = false;
   try {
     const res = await fetch(`/api/admin/inquiries/${encodeURIComponent(id)}/confirm`, {
       method: 'POST',
@@ -1181,10 +1402,12 @@ export async function confirmInquiryAppointment(
       body: JSON.stringify(payload)
     });
     if (res.ok) {
+      serverOk = true;
       backendResult = await res.json();
     }
   } catch (err) {}
 
+  let firestoreOk = false;
   try {
     const patch: any = { status: 'CONVERTED', scheduledTime: payload.scheduledTime, updatedAt: new Date().toISOString() };
     if (payload.customerEmail) {
@@ -1195,11 +1418,24 @@ export async function confirmInquiryAppointment(
       }
     }
     await setDoc(doc(db, 'inquiries', id), patch, { merge: true });
+    firestoreOk = true;
   } catch (e) {}
 
-  return { 
-    success: true, 
-    inquiry: backendResult?.inquiry || { id, status: 'CONVERTED' },
+  if (!serverOk && !firestoreOk) {
+    throw new Error('Could not confirm this appointment. Please check your connection and try again.');
+  }
+
+  // Return the REAL inquiry document, never a fabricated {id, status} —
+  // the old code's fake return wiped the detail pane until refresh.
+  let realInquiry: any = backendResult?.inquiry || null;
+  try {
+    const snap = await getDoc(doc(db, 'inquiries', id));
+    if (snap.exists()) realInquiry = { id: snap.id, ...snap.data() };
+  } catch { /* keep the server copy */ }
+
+  return {
+    success: true,
+    inquiry: realInquiry || { id, status: 'CONVERTED' },
     booking: backendResult?.booking,
     emailDelivery: backendResult?.emailDelivery,
     message: backendResult?.message
@@ -1234,6 +1470,7 @@ export async function contactInquiryCustomer(
 ): Promise<{ success: boolean; inquiry: any; emailDelivery?: any; message?: string }> {
   const token = getCachedAdminToken();
   let backendResult: any = null;
+  let serverOk = false;
   try {
     const res = await fetch(`/api/admin/inquiries/${encodeURIComponent(id)}/contact`, {
       method: 'POST',
@@ -1241,17 +1478,30 @@ export async function contactInquiryCustomer(
       body: JSON.stringify(payload)
     });
     if (res.ok) {
+      serverOk = true;
       backendResult = await res.json();
     }
   } catch (err) {}
 
+  let firestoreOk = false;
   try {
     await setDoc(doc(db, 'inquiries', id), { status: 'CONTACTED', updatedAt: new Date().toISOString() }, { merge: true });
+    firestoreOk = true;
   } catch (e) {}
 
-  return { 
-    success: true, 
-    inquiry: backendResult?.inquiry || { id, status: 'CONTACTED' },
+  if (!serverOk && !firestoreOk) {
+    throw new Error('Could not mark this inquiry as contacted. Please check your connection and try again.');
+  }
+
+  let realInquiry: any = backendResult?.inquiry || null;
+  try {
+    const snap = await getDoc(doc(db, 'inquiries', id));
+    if (snap.exists()) realInquiry = { id: snap.id, ...snap.data() };
+  } catch { /* keep the server copy */ }
+
+  return {
+    success: true,
+    inquiry: realInquiry || { id, status: 'CONTACTED' },
     emailDelivery: backendResult?.emailDelivery,
     message: backendResult?.message
   };
@@ -1263,32 +1513,53 @@ export async function deleteBooking(id: string): Promise<any> {
 
   const token = getCachedAdminToken();
   try {
-    await fetch(`/api/admin/bookings/${encodeURIComponent(cleanId)}`, {
+    const res = await fetch(`/api/admin/bookings/${encodeURIComponent(cleanId)}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` }
     });
+    if (!res.ok) console.warn('Server booking delete returned non-OK:', res.status);
   } catch (err) {}
 
-  try {
-    const cleanUpper = cleanId.toUpperCase();
-    const cleanLower = cleanId.toLowerCase();
-    const idVariants = Array.from(new Set([cleanId, cleanUpper, cleanLower]));
-    
-    const deletePromises: Promise<any>[] = [];
-    for (const docId of idVariants) {
-      deletePromises.push(deleteDoc(doc(db, 'requests', docId)));
-      deletePromises.push(deleteDoc(doc(db, 'serviceRequests', docId)));
-      deletePromises.push(deleteDoc(doc(db, 'bookings', docId)));
+  // Delete every id variant (Firestore ids are case-sensitive, the server
+  // matches case-insensitively) in all three booking collections, plus the
+  // linked shadow lead inquiry (inq-<id>) — the old code left the lead
+  // behind as a permanent NEW inquiry, and always reported success.
+  const cleanUpper = cleanId.toUpperCase();
+  const cleanLower = cleanId.toLowerCase();
+  const idVariants = Array.from(new Set([cleanId, cleanUpper, cleanLower]));
+
+  const deletePromises: Promise<any>[] = [];
+  for (const docId of idVariants) {
+    deletePromises.push(deleteDoc(doc(db, 'requests', docId)));
+    deletePromises.push(deleteDoc(doc(db, 'serviceRequests', docId)));
+    deletePromises.push(deleteDoc(doc(db, 'bookings', docId)));
+    deletePromises.push(deleteDoc(doc(db, 'inquiries', `inq-${docId}`)));
+  }
+  await Promise.allSettled(deletePromises);
+
+  // Verify — never report success while the document still exists (same
+  // bug class as the fixed service delete).
+  for (const docId of idVariants) {
+    try {
+      const check = await getDoc(doc(db, 'requests', docId));
+      if (check.exists()) {
+        throw new Error(`Booking "${cleanId}" is still in the database. Please delete it directly in Firebase Console > Firestore > requests, or try again.`);
+      }
+    } catch (err: any) {
+      if (err?.message?.includes('still in the database')) throw err;
+      console.warn('Booking delete verification note:', err);
     }
-    await Promise.allSettled(deletePromises);
-  } catch (fsErr) {}
+  }
 
   return { success: true };
 }
 
 // ----------------- CUSTOMERS -----------------
 export async function createCustomer(customer: Partial<Customer>): Promise<{ success: boolean; customer: Customer }> {
+  const token = getCachedAdminToken();
   const id = customer.id || `cust-${Date.now()}`;
+  // devices + notes were silently dropped by the old code even though the
+  // admin form collects them.
   const newCust: Customer = {
     id,
     name: customer.name || 'New Customer',
@@ -1296,81 +1567,187 @@ export async function createCustomer(customer: Partial<Customer>): Promise<{ suc
     whatsapp: customer.whatsapp || '',
     area: customer.area || 'Peshawar',
     address: customer.address || '',
+    devices: customer.devices || [],
+    notes: customer.notes || '',
     totalBookings: customer.totalBookings || 0,
     totalSpent: customer.totalSpent || 'Rs. 0',
     lastServiceDate: new Date().toISOString().split('T')[0]
   };
+  let serverCustomer: Customer | null = null;
   try {
-    await setDoc(doc(db, 'customers', id), newCust, { merge: true });
-  } catch (e) {}
-  return { success: true, customer: newCust };
+    const res = await fetch('/api/admin/customers', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(newCust)
+    });
+    if (res.ok) {
+      const d = await res.json();
+      if (d?.customer) serverCustomer = d.customer;
+    }
+  } catch (e) {
+    console.warn('Backend createCustomer note:', e);
+  }
+  const finalId = serverCustomer?.id || id;
+  let firestoreOk = false;
+  try {
+    await setDoc(doc(db, 'customers', finalId), { ...newCust, id: finalId }, { merge: true });
+    firestoreOk = true;
+  } catch (e) {
+    console.warn('Firestore createCustomer note:', e);
+  }
+  if (!serverCustomer && !firestoreOk) {
+    throw new Error('Could not save the customer. Please check your connection and try again.');
+  }
+  return { success: true, customer: serverCustomer || { ...newCust, id: finalId } };
 }
 
 export async function updateCustomer(id: string, updates: Partial<Customer>): Promise<{ success: boolean; customer: Customer }> {
+  const token = getCachedAdminToken();
+  let serverCustomer: Customer | null = null;
   try {
-    await setDoc(doc(db, 'customers', id), updates, { merge: true });
+    const res = await fetch(`/api/admin/customers/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(updates)
+    });
+    if (res.ok) {
+      const d = await res.json();
+      if (d?.customer) serverCustomer = d.customer;
+    }
   } catch (e) {}
+
+  // Refuse to create a document on a missing id, and return the REAL merged
+  // document — the old code returned a fabricated object (name 'Customer',
+  // today's date) and swallowed every error.
+  const ref = doc(db, 'customers', id);
+  const snap = await getDoc(ref).catch(() => null);
+  if (!snap?.exists() && !serverCustomer) {
+    throw new Error(`Customer "${id}" was not found in the database, so nothing was updated.`);
+  }
+  try {
+    await setDoc(ref, updates, { merge: true });
+  } catch (e: any) {
+    if (!serverCustomer) throw new Error(`Failed to update customer: ${e?.message || e}`);
+  }
+  const fresh = await getDoc(ref).catch(() => null);
   return {
     success: true,
-    customer: {
-      id,
-      name: updates.name || 'Customer',
-      phone: updates.phone || '',
-      whatsapp: updates.whatsapp || '',
-      area: updates.area || 'Peshawar',
-      address: updates.address || '',
-      totalBookings: updates.totalBookings || 0,
-      totalSpent: updates.totalSpent || 'Rs. 0',
-      lastServiceDate: new Date().toISOString().split('T')[0]
-    }
+    customer: (fresh?.exists() ? { id: fresh.id, ...fresh.data() } : serverCustomer || { id, ...updates }) as Customer
   };
 }
 
 export async function deleteCustomer(id: string): Promise<any> {
+  const token = getCachedAdminToken();
+  try {
+    await fetch(`/api/admin/customers/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` }
+    });
+  } catch (e) {}
   try {
     await deleteDoc(doc(db, 'customers', id));
   } catch (e) {}
+  const check = await getDoc(doc(db, 'customers', id)).catch(() => null);
+  if (check?.exists()) {
+    throw new Error(`Customer "${id}" is still in the database. Please delete it directly in Firebase Console > Firestore > customers.`);
+  }
   return { success: true };
 }
 
 // ----------------- FAQS -----------------
 export async function createFaq(faq: Partial<FAQItem>): Promise<{ success: boolean; faq: FAQItem }> {
+  const token = getCachedAdminToken();
   const id = faq.id || `faq-${Date.now()}`;
   const newFaq: FAQItem = {
     id,
     question: faq.question || 'New Question',
     answer: faq.answer || 'Answer details...',
     category: faq.category || 'General',
-    status: faq.status || 'active'
+    status: normalizeContentStatus(faq.status || 'active')
   };
+  let serverFaq: FAQItem | null = null;
   try {
-    await setDoc(doc(db, 'faq', id), newFaq, { merge: true });
-  } catch (e) {}
-  return { success: true, faq: newFaq };
+    const res = await fetch('/api/admin/faqs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(newFaq)
+    });
+    if (res.ok) {
+      const d = await res.json();
+      if (d?.faq) serverFaq = d.faq;
+    }
+  } catch (e) {
+    console.warn('Backend createFaq note:', e);
+  }
+  const finalId = serverFaq?.id || id;
+  let firestoreOk = false;
+  try {
+    await setDoc(doc(db, 'faq', finalId), { ...newFaq, id: finalId }, { merge: true });
+    firestoreOk = true;
+  } catch (e) {
+    console.warn('Firestore createFaq note:', e);
+  }
+  if (!serverFaq && !firestoreOk) {
+    throw new Error('Could not save the FAQ. Please check your connection and try again.');
+  }
+  return { success: true, faq: serverFaq || { ...newFaq, id: finalId } };
 }
 
 export async function updateFaq(id: string, updates: Partial<FAQItem>): Promise<{ success: boolean; faq: FAQItem }> {
-  let updatedItem: any = { id, ...updates };
-  try {
-    const docRef = doc(db, 'faq', id);
-    const snap = await getDoc(docRef);
-    if (snap.exists()) {
-      updatedItem = { ...snap.data(), ...updates, id, updatedAt: new Date().toISOString() };
-    }
-    await setDoc(docRef, updatedItem, { merge: true });
-  } catch (e) {
-    console.warn('Firestore updateFaq note:', e);
+  const token = getCachedAdminToken();
+  if (typeof updates.status !== 'undefined') {
+    updates = { ...updates, status: normalizeContentStatus(updates.status) };
   }
+  let serverFaq: FAQItem | null = null;
+  try {
+    const res = await fetch(`/api/admin/faqs/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(updates)
+    });
+    if (res.ok) {
+      const d = await res.json();
+      if (d?.faq) serverFaq = d.faq;
+    }
+  } catch (e) {}
+
+  // Never create a partial document on a missing id: the old code wrote
+  // {id, status} for a stale id, and the public FAQ page then crashed on
+  // f.question.toLowerCase() for the question-less document.
+  const ref = doc(db, 'faq', id);
+  const snap = await getDoc(ref).catch(() => null);
+  if (!snap?.exists() && !serverFaq) {
+    throw new Error(`FAQ "${id}" was not found in the database, so nothing was updated.`);
+  }
+  if (snap?.exists()) {
+    try {
+      await setDoc(ref, { ...updates, updatedAt: new Date().toISOString() }, { merge: true });
+    } catch (e: any) {
+      if (!serverFaq) throw new Error(`Failed to update FAQ: ${e?.message || e}`);
+    }
+  }
+  const fresh = await getDoc(ref).catch(() => null);
   return {
     success: true,
-    faq: updatedItem
+    faq: (fresh?.exists() ? { id: fresh.id, ...fresh.data() } : serverFaq || { id, ...updates }) as FAQItem
   };
 }
 
 export async function deleteFaq(id: string): Promise<any> {
+  const token = getCachedAdminToken();
+  try {
+    await fetch(`/api/admin/faqs/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` }
+    });
+  } catch (e) {}
   try {
     await deleteDoc(doc(db, 'faq', id));
   } catch (e) {}
+  const check = await getDoc(doc(db, 'faq', id)).catch(() => null);
+  if (check?.exists()) {
+    throw new Error(`FAQ "${id}" is still in the database. Please delete it directly in Firebase Console > Firestore > faq.`);
+  }
   return { success: true };
 }
 
@@ -1378,10 +1755,12 @@ export async function updateFaqs(faqs: FAQItem[]): Promise<any> {
   try {
     for (const item of faqs) {
       if (item.id) {
-        await setDoc(doc(db, 'faq', item.id), item, { merge: true });
+        await setDoc(doc(db, 'faq', item.id), { ...item, status: normalizeContentStatus(item.status) }, { merge: true });
       }
     }
-  } catch (e) {}
+  } catch (e) {
+    throw new Error('Could not save the FAQ list. Please try again.');
+  }
   return { success: true };
 }
 
@@ -1391,6 +1770,7 @@ export const deleteFAQ = deleteFaq;
 
 // ----------------- CASE STUDIES -----------------
 export async function createCaseStudy(caseStudy: Partial<CaseStudyItem>): Promise<{ success: boolean; caseStudy: CaseStudyItem }> {
+  const token = getCachedAdminToken();
   const id = caseStudy.id || `case-${Date.now()}`;
   const newCs: CaseStudyItem = {
     id,
@@ -1402,36 +1782,88 @@ export async function createCaseStudy(caseStudy: Partial<CaseStudyItem>): Promis
     problem: caseStudy.problem || '',
     solution: caseStudy.solution || '',
     result: caseStudy.result || 'Issue Resolved On-Site',
-    status: caseStudy.status || 'active'
+    status: normalizeContentStatus(caseStudy.status || 'active')
   };
+  let serverCs: CaseStudyItem | null = null;
   try {
-    await setDoc(doc(db, 'caseStudies', id), newCs, { merge: true });
-  } catch (e) {}
-  return { success: true, caseStudy: newCs };
+    const res = await fetch('/api/admin/case-studies', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(newCs)
+    });
+    if (res.ok) {
+      const d = await res.json();
+      if (d?.caseStudy) serverCs = d.caseStudy;
+    }
+  } catch (e) {
+    console.warn('Backend createCaseStudy note:', e);
+  }
+  const finalId = serverCs?.id || id;
+  let firestoreOk = false;
+  try {
+    await setDoc(doc(db, 'caseStudies', finalId), { ...newCs, id: finalId }, { merge: true });
+    firestoreOk = true;
+  } catch (e) {
+    console.warn('Firestore createCaseStudy note:', e);
+  }
+  if (!serverCs && !firestoreOk) {
+    throw new Error('Could not save the case study. Please check your connection and try again.');
+  }
+  return { success: true, caseStudy: serverCs || { ...newCs, id: finalId } };
 }
 
 export async function updateCaseStudy(id: string, updates: Partial<CaseStudyItem>): Promise<{ success: boolean; caseStudy: CaseStudyItem }> {
-  let updatedItem: any = { id, ...updates };
-  try {
-    const docRef = doc(db, 'caseStudies', id);
-    const snap = await getDoc(docRef);
-    if (snap.exists()) {
-      updatedItem = { ...snap.data(), ...updates, id, updatedAt: new Date().toISOString() };
-    }
-    await setDoc(docRef, updatedItem, { merge: true });
-  } catch (e) {
-    console.warn('Firestore updateCaseStudy note:', e);
+  const token = getCachedAdminToken();
+  if (typeof updates.status !== 'undefined') {
+    updates = { ...updates, status: normalizeContentStatus(updates.status) };
   }
+  let serverCs: CaseStudyItem | null = null;
+  try {
+    const res = await fetch(`/api/admin/case-studies/${encodeURIComponent(id)}`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: JSON.stringify(updates)
+    });
+    if (res.ok) {
+      const d = await res.json();
+      if (d?.caseStudy) serverCs = d.caseStudy;
+    }
+  } catch (e) {}
+
+  const ref = doc(db, 'caseStudies', id);
+  const snap = await getDoc(ref).catch(() => null);
+  if (!snap?.exists() && !serverCs) {
+    throw new Error(`Case study "${id}" was not found in the database, so nothing was updated.`);
+  }
+  if (snap?.exists()) {
+    try {
+      await setDoc(ref, { ...updates, updatedAt: new Date().toISOString() }, { merge: true });
+    } catch (e: any) {
+      if (!serverCs) throw new Error(`Failed to update case study: ${e?.message || e}`);
+    }
+  }
+  const fresh = await getDoc(ref).catch(() => null);
   return {
     success: true,
-    caseStudy: updatedItem
+    caseStudy: (fresh?.exists() ? { id: fresh.id, ...fresh.data() } : serverCs || { id, ...updates }) as CaseStudyItem
   };
 }
 
 export async function deleteCaseStudy(id: string): Promise<any> {
+  const token = getCachedAdminToken();
+  try {
+    await fetch(`/api/admin/case-studies/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${token}` }
+    });
+  } catch (e) {}
   try {
     await deleteDoc(doc(db, 'caseStudies', id));
   } catch (e) {}
+  const check = await getDoc(doc(db, 'caseStudies', id)).catch(() => null);
+  if (check?.exists()) {
+    throw new Error(`Case study "${id}" is still in the database. Please delete it directly in Firebase Console > Firestore > caseStudies.`);
+  }
   return { success: true };
 }
 
@@ -1441,20 +1873,38 @@ export async function uploadMedia(fileData: { name: string; dataUrl: string; use
   let itemUrl = fileData.dataUrl;
   let serverItem: MediaItem | null = null;
 
+  // A failed server upload must not be reported as success — the old code
+  // ignored the response entirely and wrote a Firestore doc anyway.
+  let serverFailed = false;
   try {
     const res = await fetch('/api/admin/media/upload', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify(fileData)
     });
-    if (res.ok) {
+    if (!res.ok) {
+      serverFailed = true;
+      let detail = '';
+      try { const d = await res.json(); detail = d?.error || ''; } catch { /* ignore */ }
+      console.warn('Backend media upload failed:', res.status, detail);
+    } else {
       const data = await res.json();
       if (data && data.item) {
         serverItem = data.item;
         itemUrl = data.photoUrl || data.item.url || fileData.dataUrl;
       }
     }
-  } catch (err) {}
+  } catch (err) {
+    serverFailed = true;
+    console.warn('Backend media upload note:', err);
+  }
+  if (serverFailed && (fileData.dataUrl || '').length > 700000) {
+    // Without the server there is no durable file store, and a base64
+    // dataUrl over ~700KB exceeds Firestore's 1 MB document limit — the old
+    // code swallowed the setDoc failure and still returned success, so the
+    // upload vanished from the media list after refresh.
+    throw new Error('The image could not be uploaded to the server. Please try again with a smaller image.');
+  }
 
   const mediaId = serverItem?.id || `media-${Date.now()}-${Math.random().toString(36).substring(2, 7)}`;
   const finalItem: MediaItem = serverItem || {
@@ -1468,18 +1918,24 @@ export async function uploadMedia(fileData: { name: string; dataUrl: string; use
     usedIn: fileData.usedIn || 'Media Library'
   };
 
+  // Store URL-only metadata in Firestore. The full base64 dataUrl must
+  // never be written into the document (1 MB Firestore cap) except as a
+  // small-image fallback when the server upload failed.
+  const storeDataUrl = serverFailed ? fileData.dataUrl || '' : '';
   try {
     await setDoc(doc(db, 'media', finalItem.id), {
       id: finalItem.id,
       name: finalItem.name,
       url: finalItem.url,
-      dataUrl: fileData.dataUrl || finalItem.dataUrl || '',
+      ...(storeDataUrl ? { dataUrl: storeDataUrl } : {}),
       size: finalItem.size || '',
       type: finalItem.type || 'image',
       uploadedAt: finalItem.uploadedAt || new Date().toISOString(),
       usedIn: finalItem.usedIn || 'Media Library'
     }, { merge: true });
-  } catch (e) {}
+  } catch (e) {
+    if (!serverItem) throw new Error('Could not save the uploaded image. Please try again.');
+  }
 
   if (fileData.usedIn === 'Technician Profile' || fileData.usedIn === 'technicianPhoto') {
     try {
@@ -1512,13 +1968,19 @@ export async function uploadProfilePicture(dataUrl: string, filename?: string): 
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
       body: JSON.stringify({ dataUrl, filename: filename || 'technician-profile.jpg' })
     });
-    if (res.ok) {
-      const data = await res.json();
-      if (data && data.photoUrl) {
-        photoUrl = data.photoUrl;
-      }
+    if (!res.ok) {
+      let detail = '';
+      try { const d = await res.json(); detail = d?.error || ''; } catch { /* ignore */ }
+      throw new Error(detail || `Profile photo upload failed (server error ${res.status}).`);
     }
-  } catch (err) {}
+    const data = await res.json();
+    if (data && data.photoUrl) {
+      photoUrl = data.photoUrl;
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('upload failed')) throw err;
+    throw new Error('Profile photo upload failed. Please check your connection and try again.');
+  }
 
   try {
     await setDoc(doc(db, 'settings', 'site_config'), {
@@ -1528,12 +1990,15 @@ export async function uploadProfilePicture(dataUrl: string, filename?: string): 
   } catch (e) {}
 
   try {
-    const mediaId = `media-profile-${Date.now()}`;
+    // FIXED media id: every profile-photo upload used to create a new
+    // `media-profile-<timestamp>` document, so the Media Library filled
+    // with duplicate portraits of the same photo (7 copies seen live).
+    // One fixed id means re-uploads overwrite the same entry.
+    const mediaId = 'media-profile-technician';
     await setDoc(doc(db, 'media', mediaId), {
       id: mediaId,
       name: filename || 'Technician Profile Photo',
       url: photoUrl,
-      dataUrl: dataUrl,
       size: `${Math.round(dataUrl.length / 1370)} KB`,
       type: 'image',
       uploadedAt: new Date().toISOString(),
@@ -1551,17 +2016,46 @@ export async function uploadProfilePicture(dataUrl: string, filename?: string): 
   };
 }
 
+/**
+ * Remove the technician profile photo and persist the removal: clear the
+ * Firestore settings field (the value DataContext listens to), the local
+ * cache, and the fixed media-library entry. The old Remove button only
+ * cleared the admin form's local state, so the photo came back on reload.
+ */
+export async function removeProfilePicture(): Promise<{ success: boolean }> {
+  try {
+    localStorage.removeItem('techfix_technician_photo');
+  } catch (e) {}
+  try {
+    await setDoc(doc(db, 'settings', 'site_config'), {
+      technicianPhoto: '',
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+  } catch (e) {
+    throw new Error('Could not remove the profile photo. Please check your connection and try again.');
+  }
+  try {
+    await deleteDoc(doc(db, 'media', 'media-profile-technician'));
+  } catch (e) {}
+  return { success: true };
+}
+
 export async function deleteMedia(id: string): Promise<any> {
   const token = getCachedAdminToken();
   try {
-    await fetch(`/api/admin/media/${id}`, {
+    const res = await fetch(`/api/admin/media/${id}`, {
       method: 'DELETE',
       headers: { Authorization: `Bearer ${token}` }
     });
+    if (!res.ok) console.warn('Server media delete returned non-OK:', res.status);
   } catch (e) {}
   try {
     await deleteDoc(doc(db, 'media', id));
   } catch (e) {}
+  const check = await getDoc(doc(db, 'media', id)).catch(() => null);
+  if (check?.exists()) {
+    throw new Error(`Media item "${id}" is still in the database. Please delete it directly in Firebase Console > Firestore > media.`);
+  }
   return { success: true };
 }
 
@@ -1709,19 +2203,29 @@ export async function resendInquiryEmail(id: string): Promise<{
   message: string;
 }> {
   const token = getCachedAdminToken();
-  try {
-    await fetch(`/api/inquiries/${id}/resend-email`, {
-      method: 'POST',
-      headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }
-    });
-  } catch (e) {}
-  return { success: true, message: 'Notification sent successfully' };
+  const res = await fetch(`/api/inquiries/${id}/resend-email`, {
+    method: 'POST',
+    headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }
+  });
+  if (!res.ok) {
+    let detail = '';
+    try { const d = await res.json(); detail = d?.error || d?.message || ''; } catch { /* ignore */ }
+    throw new Error(detail || `Could not resend the email (server error ${res.status}).`);
+  }
+  const data = await res.json().catch(() => ({} as any));
+  // The server returns success:true even when delivery failed — only the
+  // delivery status tells the truth. The old code never even read it.
+  if (data?.delivery?.status && data.delivery.status !== 'sent') {
+    throw new Error(data?.message || `Email was not delivered (status: ${data.delivery.status}). Check the email settings and try again.`);
+  }
+  return { success: true, inquiry: data?.inquiry, delivery: data?.delivery, message: data?.message || 'Notification sent successfully' };
 }
 
 export async function updateInquiryStatus(id: string, status: string, notes?: string): Promise<{ success: boolean; inquiry: LeadInquiry }> {
   const token = getCachedAdminToken();
+  let serverOk = false;
   try {
-    await fetch(`/api/inquiries/${id}`, {
+    const res = await fetch(`/api/inquiries/${id}`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -1729,35 +2233,40 @@ export async function updateInquiryStatus(id: string, status: string, notes?: st
       },
       body: JSON.stringify({ status, notes })
     });
+    if (res.ok) {
+      serverOk = true;
+    } else {
+      let detail = '';
+      try { const d = await res.json(); detail = d?.error || ''; } catch { /* ignore */ }
+      console.warn('Backend updateInquiryStatus returned non-OK:', res.status, detail);
+    }
   } catch (e) {}
 
+  let firestoreOk = false;
   try {
     await setDoc(doc(db, 'inquiries', id), { status, notes, updatedAt: new Date().toISOString() }, { merge: true });
+    firestoreOk = true;
   } catch (e) {}
 
-  const leadStatus: 'NEW' | 'CONTACTED' | 'CONVERTED' | 'ARCHIVED' = 
+  if (!serverOk && !firestoreOk) {
+    throw new Error('Could not update the inquiry status. Please check your connection and try again.');
+  }
+
+  // Return the REAL inquiry document. The old code returned a fabricated
+  // inquiry (name 'Customer Inquiry', empty phone/email, and a hardcoded
+  // emailNotificationStatus 'sent') which the admin detail pane then
+  // displayed, wiping the real record until refresh.
+  const fresh = await getDoc(doc(db, 'inquiries', id)).catch(() => null);
+  if (fresh?.exists()) {
+    return { success: true, inquiry: { id: fresh.id, ...fresh.data() } as LeadInquiry };
+  }
+  const leadStatus: 'NEW' | 'CONTACTED' | 'CONVERTED' | 'ARCHIVED' =
     status === 'CONTACTED' ? 'CONTACTED' :
     status === 'CONVERTED' ? 'CONVERTED' :
     status === 'ARCHIVED' ? 'ARCHIVED' : 'NEW';
-
   return {
     success: true,
-    inquiry: {
-      id,
-      fullName: 'Customer Inquiry',
-      phone: '',
-      email: '',
-      area: 'Peshawar',
-      subject: 'Inquiry',
-      service: 'On-Site Repair',
-      message: notes || '',
-      status: leadStatus,
-      createdAt: new Date().toISOString(),
-      emailNotificationStatus: 'sent',
-      emailNotificationSentTo: 'techfixpeshawar@gmail.com',
-      emailNotificationSentAt: new Date().toISOString(),
-      emailNotificationProvider: 'smtp'
-    }
+    inquiry: { id, status: leadStatus } as LeadInquiry
   };
 }
 
@@ -1767,10 +2276,11 @@ export async function deleteInquiry(id: string): Promise<{ success: boolean; rem
 
   const token = getCachedAdminToken();
   try {
-    await fetch(`/api/inquiries/${encodeURIComponent(cleanId)}`, {
+    const res = await fetch(`/api/inquiries/${encodeURIComponent(cleanId)}`, {
       method: 'DELETE',
       headers: { ...(token ? { Authorization: `Bearer ${token}` } : {}) }
     });
+    if (!res.ok) console.warn('Server inquiry delete returned non-OK:', res.status);
   } catch (err) {}
 
   try {
@@ -1785,6 +2295,18 @@ export async function deleteInquiry(id: string): Promise<{ success: boolean; rem
     }
     await Promise.allSettled(deletePromises);
   } catch (fsErr) {}
+
+  for (const docId of Array.from(new Set([cleanId, cleanId.toUpperCase(), cleanId.toLowerCase()]))) {
+    try {
+      const check = await getDoc(doc(db, 'inquiries', docId));
+      if (check.exists()) {
+        throw new Error(`Inquiry "${cleanId}" is still in the database. Please delete it directly in Firebase Console > Firestore > inquiries.`);
+      }
+    } catch (err: any) {
+      if (err?.message?.includes('still in the database')) throw err;
+      console.warn('Inquiry delete verification note:', err);
+    }
+  }
 
   return { success: true, removedId: cleanId };
 }
@@ -1871,16 +2393,19 @@ export async function fetchPageSections(): Promise<any> {
 
 export async function updatePageSection(sectionKey: string, payload: any): Promise<any> {
   const token = getCachedAdminToken();
-  try {
-    await fetch(`/api/admin/page-sections/${encodeURIComponent(sectionKey)}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify(payload)
-    });
-  } catch (err) {}
+  const res = await fetch(`/api/admin/page-sections/${encodeURIComponent(sectionKey)}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify(payload)
+  });
+  if (!res.ok) {
+    let detail = '';
+    try { const d = await res.json(); detail = d?.error || ''; } catch { /* ignore */ }
+    throw new Error(detail || `Could not save the page section (server error ${res.status}).`);
+  }
 
   try {
     await setDoc(doc(db, 'page_sections', sectionKey), {
@@ -1894,16 +2419,19 @@ export async function updatePageSection(sectionKey: string, payload: any): Promi
 
 export async function updatePageStatus(sectionKey: string, status: 'published' | 'unpublished'): Promise<any> {
   const token = getCachedAdminToken();
-  try {
-    await fetch(`/api/admin/page-status/${encodeURIComponent(sectionKey)}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify({ status })
-    });
-  } catch (err) {}
+  const res = await fetch(`/api/admin/page-status/${encodeURIComponent(sectionKey)}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify({ status })
+  });
+  if (!res.ok) {
+    let detail = '';
+    try { const d = await res.json(); detail = d?.error || ''; } catch { /* ignore */ }
+    throw new Error(detail || `Could not change the page status (server error ${res.status}).`);
+  }
 
   try {
     await setDoc(doc(db, 'page_sections', sectionKey), {
@@ -1917,50 +2445,60 @@ export async function updatePageStatus(sectionKey: string, status: 'published' |
 
 export async function addSectionItem(sectionKey: string, collectionKey: string, item: any): Promise<any> {
   const token = getCachedAdminToken();
-  try {
-    await fetch(`/api/admin/page-sections/${encodeURIComponent(sectionKey)}/${encodeURIComponent(collectionKey)}`, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify(item)
-    });
-  } catch (err) {}
+  const res = await fetch(`/api/admin/page-sections/${encodeURIComponent(sectionKey)}/${encodeURIComponent(collectionKey)}`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify(item)
+  });
+  if (!res.ok) {
+    let detail = '';
+    try { const d = await res.json(); detail = d?.error || ''; } catch { /* ignore */ }
+    throw new Error(detail || `Could not add the item (server error ${res.status}).`);
+  }
   return { success: true, item };
 }
 
 export async function updateSectionItem(sectionKey: string, collectionKey: string, itemId: string, item: any): Promise<any> {
   const token = getCachedAdminToken();
-  try {
-    await fetch(`/api/admin/page-sections/${encodeURIComponent(sectionKey)}/${encodeURIComponent(collectionKey)}/${encodeURIComponent(itemId)}`, {
-      method: 'PUT',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${token}`
-      },
-      body: JSON.stringify(item)
-    });
-  } catch (err) {}
+  const res = await fetch(`/api/admin/page-sections/${encodeURIComponent(sectionKey)}/${encodeURIComponent(collectionKey)}/${encodeURIComponent(itemId)}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`
+    },
+    body: JSON.stringify(item)
+  });
+  if (!res.ok) {
+    let detail = '';
+    try { const d = await res.json(); detail = d?.error || ''; } catch { /* ignore */ }
+    throw new Error(detail || `Could not update the item (server error ${res.status}).`);
+  }
   return { success: true, item };
 }
 
 export async function deleteSectionItem(sectionKey: string, collectionKey: string, itemId: string): Promise<any> {
   const token = getCachedAdminToken();
-  try {
-    await fetch(`/api/admin/page-sections/${encodeURIComponent(sectionKey)}/${encodeURIComponent(collectionKey)}/${encodeURIComponent(itemId)}`, {
-      method: 'DELETE',
-      headers: {
-        Authorization: `Bearer ${token}`
-      }
-    });
-  } catch (err) {}
+  const res = await fetch(`/api/admin/page-sections/${encodeURIComponent(sectionKey)}/${encodeURIComponent(collectionKey)}/${encodeURIComponent(itemId)}`, {
+    method: 'DELETE',
+    headers: {
+      Authorization: `Bearer ${token}`
+    }
+  });
+  if (!res.ok) {
+    let detail = '';
+    try { const d = await res.json(); detail = d?.error || ''; } catch { /* ignore */ }
+    throw new Error(detail || `Could not delete the item (server error ${res.status}).`);
+  }
   return { success: true, itemId };
 }
 
 export async function toggleSectionItemStatus(sectionKey: string, collectionKey: string, itemId: string, currentStatus?: string): Promise<any> {
   const token = getCachedAdminToken();
   let newStatus: string = 'unpublished';
+  let serverOk = false;
 
   try {
     const res = await fetch(`/api/admin/page-sections/${encodeURIComponent(sectionKey)}/${encodeURIComponent(collectionKey)}/${encodeURIComponent(itemId)}/toggle`, {
@@ -1970,10 +2508,18 @@ export async function toggleSectionItemStatus(sectionKey: string, collectionKey:
       }
     });
     if (res.ok) {
+      serverOk = true;
       const data = await res.json();
-      if (data && data.status) newStatus = data.status;
+      // The server returns { success, item, newStatus } — the old code read
+      // data.status (undefined) and then overwrote the toggle with a locally
+      // recomputed value written to the wrong store.
+      if (data && data.newStatus) newStatus = data.newStatus;
     }
   } catch (err) {}
+
+  if (serverOk) {
+    return { success: true, itemId, status: newStatus };
+  }
 
   try {
     const secRef = doc(db, 'page_sections', sectionKey);

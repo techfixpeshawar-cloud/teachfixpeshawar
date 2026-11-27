@@ -9,6 +9,7 @@ import { lazy, Suspense } from 'react';
 import { DataProvider, useData } from './context/DataContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
+import { FloatingContactBar } from './components/FloatingContactBar';
 
 // Public pages
 import { HomePage } from './pages/HomePage';
@@ -86,6 +87,11 @@ function AppShell({ children }: { children: React.ReactNode }) {
         onNavigate={navigate}
         onOpenBooking={handleOpenBooking}
       />
+      {/* Floating Call / WhatsApp bar — the live audit found no sticky
+          contact bar on desktop or mobile. Always visible on public pages. */}
+      <FloatingContactBar settings={settings} />
+      {/* Spacer so the fixed bar never covers footer content. */}
+      <div className="h-16 sm:h-14" aria-hidden="true" />
     </div>
   );
 }
@@ -93,20 +99,27 @@ function AppShell({ children }: { children: React.ReactNode }) {
 // ─── Individual page wrappers — each pulls what it needs from DataContext ─────
 
 function HomePageWrapper() {
-  const { settings, activeServices, problemCategories, navigate } = useData();
+  const { settings, activeServices, problemCategories, faqs, websiteContent, servicesLoaded, navigate } = useData();
   return (
     <HomePage
       settings={settings}
       services={activeServices}
       problemCategories={problemCategories}
+      faqs={faqs}
+      websiteContent={websiteContent}
+      servicesLoaded={servicesLoaded}
       onNavigate={navigate}
     />
   );
 }
 
 function ServicesPageWrapper() {
-  const { activeServices, settings, navigate } = useData();
-  return <ServicesPage services={activeServices} settings={settings} onNavigate={navigate} />;
+  const { activeServices, settings, servicesLoaded, navigate } = useData();
+  const { search } = useLocation();
+  // Deep-dive links (e.g. from the home page "Process & Details" button)
+  // arrive as /services?service=<key>; the page scrolls to that section.
+  const deepDiveKey = new URLSearchParams(search).get('service') || undefined;
+  return <ServicesPage services={activeServices} settings={settings} servicesLoaded={servicesLoaded} onNavigate={navigate} deepDiveKey={deepDiveKey} />;
 }
 
 function HowItWorksPageWrapper() {
@@ -151,13 +164,23 @@ function FAQPageWrapper() {
 }
 
 function ContactPageWrapper() {
-  const { settings, activeServices, serviceAreas, navigate } = useData();
+  const { settings, activeServices, serviceAreas, navigate, selectedServiceForBooking, selectedProblemForBooking } = useData();
+  const { search } = useLocation();
+  // Read ?service= / ?problem= from the URL as well as from context state:
+  // a direct link, refresh or bookmarked /contact?service=blue-screen has
+  // no context state, and the booking form used to silently fall back to
+  // the first service. URL params win when present.
+  const urlParams = new URLSearchParams(search);
+  const urlService = urlParams.get('service') || undefined;
+  const urlProblem = urlParams.get('problem') || undefined;
   return (
     <ContactPage
       settings={settings}
       services={activeServices}
       serviceAreas={serviceAreas}
       onNavigate={navigate}
+      initialService={urlService || selectedServiceForBooking}
+      initialProblem={urlProblem || selectedProblemForBooking}
     />
   );
 }

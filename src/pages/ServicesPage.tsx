@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Breadcrumb } from '../components/Breadcrumb';
 import { PageConnector } from '../components/PageConnector';
 import { ServicesList } from '../components/ServicesList';
@@ -13,11 +13,17 @@ import { Wrench, CheckCircle, ShieldAlert, Sparkles, Filter } from 'lucide-react
 interface ServicesPageProps {
   services: ServiceItem[];
   settings: SiteSettings;
+  // True once the Firestore services listener has fired. While false the
+  // list is still loading — show a loading state, never "All Services (0)".
+  servicesLoaded?: boolean;
   pageSections?: PageSectionsData;
   onNavigate: (page: string, params?: any) => void;
+  // Service key to scroll to after mount (from /services?service=<key>,
+  // used by the home page "Process & Details" buttons).
+  deepDiveKey?: string;
 }
 
-export function ServicesPage({ services, settings, pageSections, onNavigate }: ServicesPageProps) {
+export function ServicesPage({ services, settings, servicesLoaded = true, pageSections, onNavigate, deepDiveKey }: ServicesPageProps) {
   const [filterCategory, setFilterCategory] = useState<string>('all');
 
   // Check if entire Services page is unpublished
@@ -55,17 +61,32 @@ export function ServicesPage({ services, settings, pageSections, onNavigate }: S
     }
   };
 
+  // Arriving from a deep-dive link: scroll to that service's section once
+  // the page has rendered.
+  useEffect(() => {
+    if (deepDiveKey) {
+      const t = window.setTimeout(() => scrollToDeepDive(deepDiveKey), 150);
+      return () => window.clearTimeout(t);
+    }
+  }, [deepDiveKey]);
+
   const handleBook = (serviceName: string) => {
     onNavigate('contact', { service: serviceName });
   };
 
+  // Explicit key → category map. The old filter matched key substrings
+  // ('ssd', 'hardware', …) that no service key contains, so the Hardware
+  // filter returned 0 services and several filters matched nothing.
+  const CATEGORY_KEYS: Record<string, string[]> = {
+    os: ['windows-installation', 'windows-repair', 'os-migration', 'software-setup'],
+    hardware: ['os-migration', 'slow-computer'],
+    diagnostics: ['data-recovery', 'blue-screen', 'account-access'],
+    commercial: ['bulk-windows'],
+  };
+
   const filteredServices = publishedServices.filter((s) => {
     if (filterCategory === 'all') return true;
-    if (filterCategory === 'os') return s.key.includes('windows') || s.key.includes('os');
-    if (filterCategory === 'hardware') return s.key.includes('ssd') || s.key.includes('hardware');
-    if (filterCategory === 'diagnostics') return s.key.includes('recovery') || s.key.includes('blue-screen') || s.key.includes('bsod');
-    if (filterCategory === 'commercial') return s.key.includes('bulk') || s.key.includes('office');
-    return true;
+    return (CATEGORY_KEYS[filterCategory] || []).includes(s.key);
   });
 
   const connectorLinks = [
@@ -142,7 +163,7 @@ export function ServicesPage({ services, settings, pageSections, onNavigate }: S
                   : 'bg-slate-900 text-slate-400 border border-slate-800 hover:text-slate-200'
               }`}
             >
-              All Services ({publishedServices.length})
+              {servicesLoaded ? `All Services (${publishedServices.length})` : 'Loading services…'}
             </button>
             <button
               onClick={() => setFilterCategory('os')}
@@ -188,32 +209,51 @@ export function ServicesPage({ services, settings, pageSections, onNavigate }: S
         </div>
       </div>
 
-      {/* Services Grid */}
-      <ServicesList
-        services={filteredServices.length > 0 ? filteredServices : services}
-        onBookService={handleBook}
-        onViewDeepDive={scrollToDeepDive}
-      />
+      {/* Services Grid — show the filtered list as-is; the old code silently
+          fell back to the unfiltered list when a filter matched nothing,
+          which hid broken filters instead of showing an empty state.
+          While loading, show skeleton cards — never the "no services" text,
+          which is what flashed "All Services (0)" on every visit. */}
+      {!servicesLoaded ? (
+        <ServicesList
+          services={[]}
+          loading
+          onBookService={handleBook}
+          onViewDeepDive={scrollToDeepDive}
+          onViewAllServices={() => onNavigate('services')}
+        />
+      ) : filteredServices.length === 0 ? (
+        <p className="text-center text-sm text-slate-400 py-10">
+          No services in this category yet.
+        </p>
+      ) : (
+        <ServicesList
+          services={filteredServices}
+          onBookService={handleBook}
+          onViewDeepDive={scrollToDeepDive}
+          onViewAllServices={() => onNavigate('services')}
+        />
+      )}
 
       {/* Technical Deep Dives */}
       <div className="space-y-12 mt-12">
         <div id="windows-installation">
-          <DeepDiveWindows onBookThis={() => handleBook('Windows Installation & Setup')} />
+          <DeepDiveWindows onBookThis={() => handleBook('windows-installation')} />
         </div>
 
         <div id="os-migration">
-          <DeepDiveSSD onUpgradeToSSD={() => handleBook('OS Migration (HDD to SSD)')} />
+          <DeepDiveSSD onUpgradeToSSD={() => handleBook('os-migration')} />
         </div>
 
         <div id="data-recovery">
           <DeepDiveDataRecovery
             settings={settings}
-            onBookRecovery={() => handleBook('Data Recovery Assistance')}
+            onBookRecovery={() => handleBook('data-recovery')}
           />
         </div>
 
         <div id="blue-screen">
-          <DeepDiveBSOD onBookBSOD={() => handleBook('Blue Screen (BSOD) Diagnostic')} />
+          <DeepDiveBSOD onBookBSOD={() => handleBook('blue-screen')} />
         </div>
       </div>
 

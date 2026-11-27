@@ -39,6 +39,17 @@ export function AdminWebsite({ initialContent, settings, onSaved }: AdminWebsite
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  // Settings fields edited on this page (visit fee, business name, tagline)
+  // are kept in a LOCAL draft and saved with the form. The old code called
+  // updateSettings() inside onChange, so every keystroke fired a server
+  // PUT — and because the inputs were controlled by the parent's settings
+  // prop, typing lagged and keystrokes were lost until the parent refreshed.
+  const [settingsDraft, setSettingsDraft] = useState({
+    visitFeeStarting: settings.visitFeeStarting || '',
+    businessName: settings.businessName || '',
+    tagline: settings.tagline || '',
+  });
+
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     setSaving(true);
@@ -46,6 +57,14 @@ export function AdminWebsite({ initialContent, settings, onSaved }: AdminWebsite
     setErrorMsg(null);
     try {
       await updateWebsiteContent(content);
+      // Save only the settings fields that actually changed.
+      const changedSettings: Partial<SiteSettings> = {};
+      if (settingsDraft.visitFeeStarting !== (settings.visitFeeStarting || '')) changedSettings.visitFeeStarting = settingsDraft.visitFeeStarting;
+      if (settingsDraft.businessName !== (settings.businessName || '')) changedSettings.businessName = settingsDraft.businessName;
+      if (settingsDraft.tagline !== (settings.tagline || '')) changedSettings.tagline = settingsDraft.tagline;
+      if (Object.keys(changedSettings).length > 0) {
+        await updateSettings(changedSettings);
+      }
       setSuccessMsg("Website content and settings successfully saved!");
       onSaved();
       setTimeout(() => setSuccessMsg(null), 4000);
@@ -205,8 +224,8 @@ export function AdminWebsite({ initialContent, settings, onSaved }: AdminWebsite
                     <label className="block text-xs font-semibold text-slate-300 mb-1">Visit Fee Starting Rate</label>
                     <input
                       type="text"
-                      value={settings.visitFeeStarting || ''}
-                      onChange={(e) => updateSettings({ visitFeeStarting: e.target.value })}
+                      value={settingsDraft.visitFeeStarting}
+                      onChange={(e) => setSettingsDraft({ ...settingsDraft, visitFeeStarting: e.target.value })}
                       className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-xs text-white focus:border-blue-500 focus:outline-none"
                     />
                   </div>
@@ -229,8 +248,8 @@ export function AdminWebsite({ initialContent, settings, onSaved }: AdminWebsite
                 <label className="block text-xs font-semibold text-slate-300 mb-1">Display Business Name</label>
                 <input
                   type="text"
-                  value={settings.businessName || ''}
-                  onChange={(e) => updateSettings({ businessName: e.target.value })}
+                  value={settingsDraft.businessName}
+                  onChange={(e) => setSettingsDraft({ ...settingsDraft, businessName: e.target.value })}
                   placeholder="Peshawar On-Site Computer Support"
                   className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-xs text-white focus:border-blue-500 focus:outline-none"
                 />
@@ -240,8 +259,8 @@ export function AdminWebsite({ initialContent, settings, onSaved }: AdminWebsite
                 <label className="block text-xs font-semibold text-slate-300 mb-1">Navbar Tagline</label>
                 <input
                   type="text"
-                  value={settings.tagline || ''}
-                  onChange={(e) => updateSettings({ tagline: e.target.value })}
+                  value={settingsDraft.tagline}
+                  onChange={(e) => setSettingsDraft({ ...settingsDraft, tagline: e.target.value })}
                   className="w-full rounded-xl bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-xs text-white focus:border-blue-500 focus:outline-none"
                 />
               </div>

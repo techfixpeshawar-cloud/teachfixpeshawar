@@ -16,11 +16,18 @@ import {
 
 interface ServicesListProps {
   services: ServiceItem[];
+  // True while the Firestore listener has not fired yet. Without this the
+  // grid renders empty and /services flashes "All Services (0)" on load.
+  loading?: boolean;
   onBookService: (serviceName: string) => void;
   onViewDeepDive: (serviceKey: string) => void;
+  // "View All Services" must go to the full services page (/services),
+  // not to the booking/contact page. Callers pass this; without it the
+  // button falls back to the old booking behaviour.
+  onViewAllServices?: () => void;
 }
 
-export function ServicesList({ services, onBookService, onViewDeepDive }: ServicesListProps) {
+export function ServicesList({ services, loading = false, onBookService, onViewDeepDive, onViewAllServices }: ServicesListProps) {
   // Never render a blank or half-saved service card, even if one slips
   // through from the database (blank title, no description or no price).
   const visibleServices = services.filter(
@@ -44,7 +51,7 @@ export function ServicesList({ services, onBookService, onViewDeepDive }: Servic
   };
 
   return (
-    <section id="services" className="py-14 sm:py-20 relative border-y border-slate-900 bg-slate-950/60">
+    <section id="services" className="py-14 sm:py-20 relative border-y border-slate-900 bg-slate-950/60 scroll-mt-24">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
         
         {/* Section Header */}
@@ -59,7 +66,7 @@ export function ServicesList({ services, onBookService, onViewDeepDive }: Servic
           </div>
           <div>
             <button
-              onClick={() => onBookService('')}
+              onClick={() => (onViewAllServices ? onViewAllServices() : onBookService(''))}
               className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-amber-400 hover:text-amber-300 transition-colors cursor-pointer"
             >
               <span>View All Services</span>
@@ -69,6 +76,19 @@ export function ServicesList({ services, onBookService, onViewDeepDive }: Servic
         </div>
 
         {/* Services Grid */}
+        {loading && visibleServices.length === 0 ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6" aria-label="Loading services">
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="rounded-2xl skeuo-card p-6 animate-pulse">
+                <div className="h-10 w-10 rounded-xl bg-slate-800 mb-4" />
+                <div className="h-5 w-3/4 rounded bg-slate-800 mb-2" />
+                <div className="h-3 w-full rounded bg-slate-800 mb-1" />
+                <div className="h-3 w-2/3 rounded bg-slate-800 mb-4" />
+                <div className="h-10 w-full rounded-xl bg-slate-800" />
+              </div>
+            ))}
+          </div>
+        ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {visibleServices.map((service) => {
             const Icon = getIcon(service.icon);
@@ -137,7 +157,7 @@ export function ServicesList({ services, onBookService, onViewDeepDive }: Servic
                     <span>Book Service</span>
                   </button>
 
-                  {['windows-installation', 'os-migration', 'data-recovery', 'blue-screen', 'bulk-windows'].includes(service.key) && (
+                  {['windows-installation', 'os-migration', 'data-recovery', 'blue-screen'].includes(service.key) && (
                     <button
                       onClick={() => onViewDeepDive(service.key)}
                       className="rounded-xl skeuo-btn px-3 py-2.5 text-xs font-medium text-slate-300 hover:text-white transition-colors cursor-pointer font-mono"
@@ -150,6 +170,7 @@ export function ServicesList({ services, onBookService, onViewDeepDive }: Servic
             );
           })}
         </div>
+        )}
 
         {/* Pricing disclaimer note */}
         <div className="mt-8 rounded-xl skeuo-panel p-4 text-xs text-slate-400 text-center max-w-2xl mx-auto relative">

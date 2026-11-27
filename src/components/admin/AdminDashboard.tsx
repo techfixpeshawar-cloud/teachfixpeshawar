@@ -21,6 +21,10 @@ import { formatPKTTime } from '../../utils/dateTime';
 interface AdminDashboardProps {
   bookings: ServiceRequest[];
   activityLogs?: ActivityLog[];
+  // True while AdminPanel is still fetching the admin dataset. Without
+  // this every metric card shows 0 for a few seconds on every login, which
+  // looked like "no bookings" when the data simply had not arrived yet.
+  loading?: boolean;
   onNavigateTab: (tab: string, subTab?: string) => void;
   onOpenNewBookingModal: () => void;
 }
@@ -28,6 +32,7 @@ interface AdminDashboardProps {
 export function AdminDashboard({
   bookings,
   activityLogs = [],
+  loading = false,
   onNavigateTab,
   onOpenNewBookingModal
 }: AdminDashboardProps) {
@@ -68,7 +73,9 @@ export function AdminDashboard({
           <span className="text-xs font-mono font-bold uppercase tracking-wider text-slate-400">
             TODAY AT A GLANCE
           </span>
-          {urgentCount > 0 && (
+          {loading ? (
+            <span className="text-[11px] font-mono text-slate-500 animate-pulse">Loading live data…</span>
+          ) : urgentCount > 0 && (
             <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold bg-red-500/10 text-red-400 border border-red-500/20">
               <AlertTriangle className="h-3 w-3" />
               {urgentCount} Urgent Request{urgentCount > 1 ? 's' : ''} Need Attention
@@ -76,6 +83,17 @@ export function AdminDashboard({
           )}
         </div>
 
+        {loading ? (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5" aria-label="Loading dashboard metrics">
+            {[0, 1, 2, 3].map((i) => (
+              <div key={i} className="rounded-2xl bg-slate-900/60 border border-slate-800 p-4.5 animate-pulse">
+                <div className="h-3 w-20 rounded bg-slate-800 mb-4" />
+                <div className="h-8 w-12 rounded bg-slate-800" />
+                <div className="h-3 w-24 rounded bg-slate-800 mt-3" />
+              </div>
+            ))}
+          </div>
+        ) : (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
           {/* 1. New Requests */}
           <div 
@@ -161,6 +179,7 @@ export function AdminDashboard({
             </div>
           </div>
         </div>
+        )}
       </div>
 
       {/* TWO COLUMNS: Scheduled Visits & Activity Log */}
@@ -182,7 +201,11 @@ export function AdminDashboard({
             </button>
           </div>
 
-          {confirmedVisits.length === 0 ? (
+          {loading ? (
+            <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl animate-pulse">
+              Loading scheduled visits…
+            </div>
+          ) : confirmedVisits.length === 0 ? (
             <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl">
               No confirmed visits scheduled yet today. Check new requests to confirm appointments.
             </div>

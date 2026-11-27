@@ -449,6 +449,8 @@ export interface AdminDataResponse {
   caseStudies: CaseStudyItem[];
   bookings: ServiceRequest[];
   inquiries?: LeadInquiry[];
+  problemLeads?: ProblemLead[];
+  problemSolutions?: ProblemSolutionItem[];
   websiteContent?: WebsiteContent;
   categories?: CategoryItem[];
   media?: MediaItem[];

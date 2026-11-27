@@ -264,24 +264,45 @@ QUICK ACTIONS:
 ---------------------------------------------------------
 `;
 
+  // Fallback path only: the primary path (POST /api/inquiries) already sends
+  // this email server-side, so this runs only when that POST failed.
+  // Route through the same /api/notify-email relay the booking emails use
+  // (dual-engine SMTP+Resend, recipient locked server-side) instead of
+  // POSTing to /api/inquiries again — which had already failed — and then
+  // claiming success. The result is now honest: callers can tell whether
+  // the email actually went out.
   try {
-    const res = await fetch('/api/inquiries', {
+    const res = await fetch('/api/notify-email', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        ...inquiry,
         recipient: TARGET_EMAIL,
-        bodyText
+        subject: `New Client Query: ${inquiry.fullName} — ${inquiry.subject || 'Computer Service'}`,
+        bodyText,
+        payload: {
+          customer_name: inquiry.fullName,
+          customer_email: inquiry.email || 'Not provided',
+          customer_phone: inquiry.phone,
+          customer_whatsapp: inquiry.phone,
+          area: inquiry.area || 'Peshawar',
+          service_required: inquiry.subject || 'General PC Question / Inquiry',
+          problem_description: inquiry.message,
+          whatsapp_reply_link: waReplyLink
+        }
       })
     });
 
     if (res.ok) {
-      console.log('✅ Client query notification sent to:', TARGET_EMAIL);
-      return { success: true, message: `Query sent to ${TARGET_EMAIL}` };
+      const data = await res.json().catch(() => ({}));
+      if (data?.success) {
+        console.log('✅ Client query notification sent to:', TARGET_EMAIL);
+        return { success: true, message: `Query sent to ${TARGET_EMAIL}` };
+      }
+      return { success: false, message: `Email delivery failed (${data?.error || data?.status || 'relay error'}). Your query is saved — please also message on WhatsApp.` };
     }
+    return { success: false, message: `Email delivery failed (server ${res.status}). Your query is saved — please also message on WhatsApp.` };
   } catch (err) {
-    console.warn('Inquiry API error:', err);
+    console.warn('Inquiry email relay error:', err);
+    return { success: false, message: 'Email could not be sent right now. Your query is saved — please also message on WhatsApp.' };
   }
-
-  return { success: true, message: `Query queued for ${TARGET_EMAIL}` };
 }

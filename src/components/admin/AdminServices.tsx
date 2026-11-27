@@ -116,6 +116,15 @@ export function AdminServices({
   const pageStatus: ContentStatus = pageSections?.pageStatuses?.services || 'published';
   const isPageUnpublished = pageStatus === 'unpublished';
   const pageMeta = pageSections?.services;
+  // The banner must tell the truth: the old text said "Services page is
+  // LIVE" whenever the page flag was published — even when 0 of 8 services
+  // were active and the public site showed no service cards at all (the
+  // exact state on 2026-11-28). The LIVE claim now reflects the real
+  // active count.
+  const activeServiceCount = services.filter((s) => isServiceActiveStatus(s.status)).length;
+  // Amber warning styling when the page is unpublished OR when it claims to
+  // be live while no service is actually active.
+  const bannerIsWarning = isPageUnpublished || activeServiceCount === 0;
 
   const [isEditingHeader, setIsEditingHeader] = useState(false);
   const [headerTitle, setHeaderTitle] = useState(pageMeta?.title || 'Computer Diagnostic & On-Site Repair Services');
@@ -240,14 +249,20 @@ export function AdminServices({
     }
   };
 
-  // Reorder
-  const handleMove = async (index: number, direction: 'up' | 'down') => {
-    const newIdx = direction === 'up' ? index - 1 : index + 1;
+  // Reorder — by service id, not by the rendered row index. The list the
+  // admin sees is filtered by the status filter (All / Active / Inactive),
+  // so the row index is NOT the index in the full `services` array: moving
+  // a row while filtered swapped the wrong two services. The real index is
+  // resolved from the id, and the buttons disable on the real position.
+  const handleMove = async (serviceId: string, direction: 'up' | 'down') => {
+    const realIdx = services.findIndex((s) => s.id === serviceId);
+    if (realIdx < 0) return;
+    const newIdx = direction === 'up' ? realIdx - 1 : realIdx + 1;
     if (newIdx < 0 || newIdx >= services.length) return;
 
     const copy = [...services];
-    const temp = copy[index];
-    copy[index] = copy[newIdx];
+    const temp = copy[realIdx];
+    copy[realIdx] = copy[newIdx];
     copy[newIdx] = temp;
 
     try {
@@ -387,27 +402,31 @@ export function AdminServices({
     <div className="space-y-6">
       {/* 1. Page Status Banner (Published / Unpublished) */}
       <div className={`rounded-xl border p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 ${
-        isPageUnpublished 
+        bannerIsWarning 
           ? 'border-amber-500/40 bg-amber-950/20' 
           : 'border-emerald-500/40 bg-emerald-950/20'
       }`}>
         <div className="flex items-center gap-3">
-          <div className={`p-2.5 rounded-lg ${isPageUnpublished ? 'bg-amber-500/20 text-amber-400' : 'bg-emerald-500/20 text-emerald-400'}`}>
-            {isPageUnpublished ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+          <div className={`p-2.5 rounded-lg ${bannerIsWarning ? 'bg-amber-500/20 text-amber-400' : 'bg-emerald-500/20 text-emerald-400'}`}>
+            {bannerIsWarning ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
           </div>
           <div>
             <div className="flex items-center gap-2">
               <h3 className="text-sm font-bold text-white">Services Page Status:</h3>
               <span className={`px-2 py-0.5 rounded text-[11px] font-mono font-bold uppercase ${
-                isPageUnpublished ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
+                bannerIsWarning ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30' : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30'
               }`}>
-                {pageStatus}
+                {bannerIsWarning && !isPageUnpublished ? 'live — 0 active' : pageStatus}
               </span>
             </div>
             <p className="text-xs text-slate-400 mt-0.5">
-              {isPageUnpublished 
-                ? 'Services page is currently UNPUBLISHED. Public visitors see an offline notice.' 
-                : 'Services page is LIVE and visible to all visitors across Peshawar.'}
+              {isPageUnpublished
+                ? 'Services page is currently UNPUBLISHED. Public visitors see an offline notice.'
+                : activeServiceCount === 0
+                  ? `Services page is marked LIVE, but 0 of ${services.length} services are active — visitors currently see no service cards. Activate at least one service.`
+                  : activeServiceCount < services.length
+                    ? `Services page is LIVE — ${activeServiceCount} of ${services.length} services active and visible to visitors across Peshawar (${services.length - activeServiceCount} inactive are hidden).`
+                    : `Services page is LIVE — all ${services.length} services active and visible to visitors across Peshawar.`}
             </p>
           </div>
         </div>
@@ -647,16 +666,16 @@ export function AdminServices({
                       <div className="flex items-start gap-3">
                         <div className="flex flex-col gap-1 pt-0.5">
                           <button
-                            disabled={index === 0}
-                            onClick={() => handleMove(index, 'up')}
+                            disabled={services.findIndex((s) => s.id === service.id) <= 0}
+                            onClick={() => handleMove(service.id, 'up')}
                             className="p-1 rounded bg-slate-800 text-slate-400 hover:text-white disabled:opacity-30 cursor-pointer"
                             title="Move Up"
                           >
                             <ArrowUp className="h-3 w-3" />
                           </button>
                           <button
-                            disabled={index === displayedServices.length - 1}
-                            onClick={() => handleMove(index, 'down')}
+                            disabled={services.findIndex((s) => s.id === service.id) >= services.length - 1}
+                            onClick={() => handleMove(service.id, 'down')}
                             className="p-1 rounded bg-slate-800 text-slate-400 hover:text-white disabled:opacity-30 cursor-pointer"
                             title="Move Down"
                           >

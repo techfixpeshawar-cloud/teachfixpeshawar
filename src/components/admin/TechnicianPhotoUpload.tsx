@@ -1,6 +1,6 @@
 import React, { useState, useRef } from 'react';
 import { Camera, Upload, Check, AlertCircle, RefreshCw, UserCheck, Trash2 } from 'lucide-react';
-import { uploadProfilePicture } from '../../utils/api';
+import { uploadProfilePicture, removeProfilePicture } from '../../utils/api';
 
 interface TechnicianPhotoUploadProps {
   currentPhoto?: string;
@@ -205,10 +205,20 @@ export function TechnicianPhotoUpload({
             <div className="flex justify-start">
               <button
                 type="button"
-                onClick={() => {
-                  onPhotoUpdated("");
-                  setSuccessMsg("Profile picture removed successfully!");
-                  setTimeout(() => setSuccessMsg(null), 3000);
+                onClick={async () => {
+                  // Persist the removal: clear the Firestore settings field,
+                  // the local cache and the media entry. The old handler
+                  // only cleared the admin form's local state, so the photo
+                  // came back on the next reload.
+                  setErrorMsg(null);
+                  try {
+                    await removeProfilePicture();
+                    onPhotoUpdated("");
+                    setSuccessMsg("Profile picture removed successfully!");
+                    setTimeout(() => setSuccessMsg(null), 3000);
+                  } catch (err: any) {
+                    setErrorMsg(err?.message || "Failed to remove profile picture. Please try again.");
+                  }
                 }}
                 className="px-3 py-1.5 rounded-lg bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 text-xs font-mono transition-colors flex items-center gap-1.5"
               >

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { FAQItem } from '../types';
 import { ChevronDown, HelpCircle, Search, MessageSquare } from 'lucide-react';
 import { getWhatsAppLink } from '../utils/whatsapp';
+import { isContentActiveStatus } from '../utils/api';
 
 interface FAQSectionProps {
   faqs: FAQItem[];
@@ -16,12 +17,16 @@ export function FAQSection({ faqs, whatsappNumber }: FAQSectionProps) {
     setOpenId(openId === id ? null : id);
   };
 
+  // Canonical active/inactive vocabulary (F11): an FAQ with no status or a
+  // legacy 'published' counts as active; 'inactive'/'unpublished'/'draft'
+  // are hidden. The old filter only excluded lowercase 'unpublished', so
+  // items the admin had unpublished under another spelling still showed.
   const filteredFaqs = faqs
-    .filter((f: any) => f.status !== 'unpublished')
+    .filter((f: any) => isContentActiveStatus(f.status))
     .filter(
       (f) =>
-        f.question.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        f.answer.toLowerCase().includes(searchQuery.toLowerCase())
+        (f.question || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+        (f.answer || '').toLowerCase().includes(searchQuery.toLowerCase())
     );
 
   const whatsappUrl = getWhatsAppLink(
@@ -30,7 +35,7 @@ export function FAQSection({ faqs, whatsappNumber }: FAQSectionProps) {
   );
 
   return (
-    <section id="faq" className="py-16 sm:py-24 bg-slate-950/60 border-y border-slate-900 relative">
+    <section id="faq" className="py-16 sm:py-24 bg-slate-950/60 border-y border-slate-900 relative scroll-mt-24">
       <div className="mx-auto max-w-4xl px-4 sm:px-6">
         
         {/* Header */}

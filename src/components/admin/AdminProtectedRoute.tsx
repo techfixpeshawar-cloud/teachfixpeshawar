@@ -42,6 +42,23 @@ interface AdminProtectedRouteProps {
 
 const DEFAULT_ADMIN_EMAIL = 'techfixpeshawar@gmail.com';
 
+// Validate a cached admin token against the server instead of trusting its
+// shape: a token that merely starts with `techfix_sess_` (or looks like a
+// JWT) may be expired, forged, or revoked. GET /api/admin/me verifies the
+// HMAC signature and expiry server-side.
+async function cachedTokenIsValid(): Promise<boolean> {
+  const cached = getCachedAdminToken();
+  if (!cached || !cached.startsWith('techfix_sess_')) return false;
+  try {
+    const res = await fetch('/api/admin/me', {
+      headers: { Authorization: `Bearer ${cached}` }
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
 export const AdminProtectedRoute: React.FC<AdminProtectedRouteProps> = ({
   isOpen,
   onClose,
@@ -51,23 +68,13 @@ export const AdminProtectedRoute: React.FC<AdminProtectedRouteProps> = ({
   onRefreshData,
   isFullScreenPage = false
 }) => {
-  const [currentUser, setCurrentUser] = useState<User | null>(() => {
-    const token = getCachedAdminToken();
-    if (token && (token.startsWith('techfix_sess_') || token.split('.').length === 3)) {
-      return {
-        email: DEFAULT_ADMIN_EMAIL,
-        uid: 'admin-master',
-        displayName: 'System Administrator',
-        getIdToken: async () => token
-      } as any;
-    }
-    return null;
-  });
-  const [isAdminAuthorized, setIsAdminAuthorized] = useState<boolean>(() => {
-    const token = getCachedAdminToken();
-    return !!(token && (token.startsWith('techfix_sess_') || token.split('.').length === 3));
-  });
-  const [loading, setLoading] = useState<boolean>(false);
+  // Never authorize from a cached token alone on first render: the
+  // onAuthStateChanged effect below validates it against /api/admin/me and
+  // sets the real state. Starting unauthorized (with loading=true) avoids
+  // flashing the admin panel for a stale/expired token.
+  const [currentUser, setCurrentUser] = useState<User | null>(null);
+  const [isAdminAuthorized, setIsAdminAuthorized] = useState<boolean>(false);
+  const [loading, setLoading] = useState<boolean>(true);
   const [authError, setAuthError] = useState<string>('');
   
   // Login form state
@@ -136,8 +143,7 @@ export const AdminProtectedRoute: React.FC<AdminProtectedRouteProps> = ({
               const idToken = await user.getIdToken();
               setCachedAdminToken(idToken);
             } else {
-              const cached = getCachedAdminToken();
-              if (cached && cached.startsWith('techfix_sess_')) {
+              if (await cachedTokenIsValid()) {
                 setIsAdminAuthorized(true);
               } else {
                 setIsAdminAuthorized(false);
@@ -146,8 +152,7 @@ export const AdminProtectedRoute: React.FC<AdminProtectedRouteProps> = ({
               }
             }
           } catch {
-            const cached = getCachedAdminToken();
-            if (cached && cached.startsWith('techfix_sess_')) {
+            if (await cachedTokenIsValid()) {
               setIsAdminAuthorized(true);
             } else {
               setIsAdminAuthorized(false);
@@ -156,9 +161,11 @@ export const AdminProtectedRoute: React.FC<AdminProtectedRouteProps> = ({
           }
         }
       } else {
-        // If not signed in via Firebase client, check active session token in cache
-        const cached = getCachedAdminToken();
-        if (cached && cached.startsWith('techfix_sess_')) {
+        // If not signed in via Firebase client, check the cached server
+        // session token — but validate it against /api/admin/me first; a
+        // cached token alone proves nothing (it may be expired or forged).
+        if (await cachedTokenIsValid()) {
+          const cached = getCachedAdminToken();
           setCurrentUser({
             email: DEFAULT_ADMIN_EMAIL,
             uid: 'admin-master',
@@ -211,6 +218,20 @@ export const AdminProtectedRoute: React.FC<AdminProtectedRouteProps> = ({
             displayName: 'System Administrator',
             getIdToken: async () => data.token
           } as any);
+
+          // Best-effort: also establish a real Firebase Auth session with
+          // the same credentials. The Firestore rules require an
+          // authenticated admin for writes, and a server HMAC session alone
+          // is invisible to them — without this, admin client writes are
+          // denied (the server routes still save everything, so the panel
+          // keeps working either way). Failures are ignored on purpose: the
+          // Firebase Auth password may differ from the server admin
+          // password, and the HMAC session already authorizes the panel.
+          try {
+            await signInWithEmailAndPassword(auth, trimmedEmail, trimmedPass);
+          } catch {
+            // Ignore — HMAC session is sufficient for the admin panel.
+          }
 
           setIsSubmitting(false);
           return;
@@ -273,6 +294,9 @@ export const AdminProtectedRoute: React.FC<AdminProtectedRouteProps> = ({
       clearCachedAdminToken();
       sessionStorage.removeItem('admin_session_auth');
       sessionStorage.removeItem('admin_session_email');
+      // Drop leftover admin material that used to survive logout.
+      localStorage.removeItem('techfix_custom_admin_password');
+      localStorage.removeItem('techfix_technician_photo');
       await signOut(auth);
       setIsAdminAuthorized(false);
       setCurrentUser(null);

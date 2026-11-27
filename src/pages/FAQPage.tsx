@@ -4,6 +4,7 @@ import { PageConnector } from '../components/PageConnector';
 import { FAQSection } from '../components/FAQSection';
 import { FAQItem, SiteSettings, PageSectionsData } from '../types';
 import { PageUnpublishedNotice } from '../components/PageUnpublishedNotice';
+import { isContentActiveStatus } from '../utils/api';
 import { 
   HelpCircle, 
   Search, 
@@ -49,8 +50,14 @@ export function FAQPage({ faqs, settings, pageSections, onNavigate }: FAQPagePro
     "Hello Safiullah! I have a question about your on-site computer service."
   );
 
-  // Extended categorized FAQ database - filter out any with status === 'unpublished'
-  const allFaqs: FAQItem[] = (faqs.length > 0 ? faqs : [
+  // Extended categorized FAQ database. Null-guarded: faqs / question /
+  // answer can be undefined while data loads or when an admin saved a
+  // half-empty entry — the old code called faqs.length and
+  // item.question.toLowerCase() unguarded and crashed the page.
+  // Status uses the canonical active/inactive vocabulary (F11): legacy
+  // 'published' and missing status count as active.
+  const faqsList: FAQItem[] = Array.isArray(faqs) ? faqs : [];
+  const allFaqs: FAQItem[] = (faqsList.length > 0 ? faqsList : [
     {
       id: 'faq-1',
       question: 'How much does an on-site visit cost in Peshawar?',
@@ -96,15 +103,15 @@ export function FAQPage({ faqs, settings, pageSections, onNavigate }: FAQPagePro
     {
       id: 'faq-8',
       question: 'What are your working hours?',
-      answer: 'Monday to Saturday from 9:00 AM to 8:00 PM. Emergency weekend or Sunday appointments can also be scheduled via prior WhatsApp consultation.',
+      answer: 'Monday to Saturday from 9:00 AM to 8:30 PM. Emergency weekend or Sunday appointments can also be scheduled via prior WhatsApp consultation.',
       category: 'locations'
     }
-  ]).filter((item: any) => item.status !== 'unpublished');
+  ]).filter((item: any) => isContentActiveStatus(item.status));
 
   const filteredFaqs = allFaqs.filter((item) => {
-    const matchesSearch = 
-      item.question.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.answer.toLowerCase().includes(searchQuery.toLowerCase());
+    const matchesSearch =
+      (item.question || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (item.answer || '').toLowerCase().includes(searchQuery.toLowerCase());
 
     const matchesCategory = 
       activeCategory === 'all' || 

@@ -17,7 +17,7 @@ import {
   Wrench
 } from 'lucide-react';
 import { ServiceItem, ServiceRequest } from '../types';
-import { submitServiceRequest } from '../utils/api';
+import { submitServiceRequest, getTodayPKT } from '../utils/api';
 import { getWhatsAppLink, generateBookingWhatsAppMessage } from '../utils/whatsapp';
 
 interface BookingFormProps {
@@ -48,11 +48,33 @@ export function BookingForm({
   const [whatsapp, setWhatsapp] = useState('');
   const [area, setArea] = useState(serviceAreas[0] || 'University Town');
   const [customArea, setCustomArea] = useState('');
-  const [deviceType, setDeviceType] = useState<'Laptop' | 'Desktop' | 'Other'>('Laptop');
+  // No device pre-selected: the old code defaulted to 'Laptop', so bookings
+  // arrived claiming Laptop even when the customer had a desktop. The user
+  // must pick one; handleSubmit validates it.
+  const [deviceType, setDeviceType] = useState<'Laptop' | 'Desktop' | 'Other' | ''>('');
   const [computerBrandModel, setComputerBrandModel] = useState('');
-  const [serviceRequired, setServiceRequired] = useState(initialService || bookableServices[0]?.title || 'Windows Installation & Setup');
+  // Resolve an incoming service value — a service KEY (e.g. 'windows-repair'
+  // from the symptom checker / deep dives) or an exact TITLE — to the real
+  // service title the <select> uses as its value. The old code stored the
+  // key verbatim, so the select matched no option and the booking landed on
+  // the wrong service (or the first one in the list).
+  const resolveServiceTitle = (value: string): string => {
+    if (!value) return '';
+    const v = value.trim().toLowerCase();
+    const byKeyOrTitle = bookableServices.find(
+      (s) => s.key?.toLowerCase() === v || s.title?.toLowerCase() === v
+    );
+    if (byKeyOrTitle) return byKeyOrTitle.title;
+    if (v === 'multiple pcs bulk deployment' || v === 'general troubleshooting / not sure') return value;
+    return '';
+  };
+  const [serviceRequired, setServiceRequired] = useState(
+    resolveServiceTitle(initialService || '') || bookableServices[0]?.title || ''
+  );
   const [problemDescription, setProblemDescription] = useState(initialProblem || '');
-  const [preferredDate, setPreferredDate] = useState(new Date().toISOString().split('T')[0]);
+  // PKT date, not UTC: new Date().toISOString() is UTC, so at 00:30 PKT it
+  // is still 19:30 UTC the previous day — the default date showed yesterday.
+  const [preferredDate, setPreferredDate] = useState(getTodayPKT());
   const [preferredTime, setPreferredTime] = useState('Morning (10:00 AM – 1:00 PM)');
   const [urgency, setUrgency] = useState<'Normal' | 'Urgent'>('Normal');
   const [containsImportantData, setContainsImportantData] = useState<'YES' | 'NO'>('NO');
@@ -62,9 +84,36 @@ export function BookingForm({
   const [submittedBooking, setSubmittedBooking] = useState<ServiceRequest | null>(null);
   const [copied, setCopied] = useState(false);
 
+  // Pre-select the incoming service AFTER the service list loads. The old
+  // code had two separate effects: one applied initialService only when the
+  // prop changed (it never re-ran once services arrived — the resolver
+  // found nothing in the still-empty list), and the other then defaulted
+  // to the FIRST service. So every Book button landed on the wrong service.
+  // One effect, keyed on both, fixes it: resolve the incoming service
+  // whenever the list changes; only fall back to the first service when
+  // there is no incoming service and the current value matches no option.
+  // The applied-once ref stops a later list refresh from clobbering a
+  // service the user picked themselves after the page loaded.
+  const appliedInitialServiceRef = React.useRef<string | null>(null);
   useEffect(() => {
-    if (initialService) setServiceRequired(initialService);
-  }, [initialService]);
+    if (bookableServices.length === 0) return;
+    if (initialService && appliedInitialServiceRef.current !== initialService) {
+      const resolved = resolveServiceTitle(initialService);
+      if (resolved) {
+        appliedInitialServiceRef.current = initialService;
+        if (resolved !== serviceRequired) setServiceRequired(resolved);
+        return;
+      }
+    }
+    if (
+      !bookableServices.some((s) => s.title === serviceRequired) &&
+      serviceRequired !== 'Multiple PCs Bulk Deployment' &&
+      serviceRequired !== 'General Troubleshooting / Not Sure'
+    ) {
+      setServiceRequired(bookableServices[0].title);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookableServices, initialService]);
 
   useEffect(() => {
     if (initialProblem) setProblemDescription(initialProblem);
@@ -89,6 +138,10 @@ export function BookingForm({
     }
     if (!phone.trim()) {
       setError('Please enter your primary phone number.');
+      return;
+    }
+    if (!deviceType) {
+      setError('Please select your device type (Laptop, Desktop or Other).');
       return;
     }
     if (!problemDescription.trim()) {

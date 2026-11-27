@@ -30,7 +30,7 @@ export function ProblemSelector({ onSelectProblem }: ProblemSelectorProps) {
       title: 'COMPUTER IS SLOW',
       symptom: 'Takes 5+ minutes to boot, freezes opening browsers, high disk/CPU usage at 100%.',
       serviceKey: 'slow-computer',
-      serviceName: 'Slow Computer Overhaul',
+      serviceName: 'Slow Computer & Thermal Overhaul',
       icon: Gauge,
       badgeColor: 'text-yellow-400 bg-yellow-500/10 border-yellow-500/20'
     },
@@ -39,7 +39,7 @@ export function ProblemSelector({ onSelectProblem }: ProblemSelectorProps) {
       title: 'BLUE SCREEN (BSOD)',
       symptom: 'System crashes with QR code / Stop error codes like MEMORY_MANAGEMENT or CRITICAL_PROCESS_DIED.',
       serviceKey: 'blue-screen',
-      serviceName: 'BSOD Real Cause Diagnosis',
+      serviceName: 'Blue Screen / BSOD Real Cause Diagnosis',
       icon: Cpu,
       badgeColor: 'text-blue-400 bg-blue-500/10 border-blue-500/20'
     },
@@ -66,7 +66,7 @@ export function ProblemSelector({ onSelectProblem }: ProblemSelectorProps) {
       title: 'UPGRADING HDD TO SSD',
       symptom: 'Old laptop has a slow mechanical hard drive; want 5x faster speed without losing existing setup.',
       serviceKey: 'os-migration',
-      serviceName: 'HDD → SSD OS Migration',
+      serviceName: 'Make Your Old Computer Feel Faster (HDD → SSD)',
       icon: HardDrive,
       badgeColor: 'text-emerald-400 bg-emerald-500/10 border-emerald-500/20'
     },
@@ -75,7 +75,7 @@ export function ProblemSelector({ onSelectProblem }: ProblemSelectorProps) {
       title: 'MULTIPLE PCs NEED WINDOWS',
       symptom: 'Office, school, academy, or computer lab requiring 5, 10, 20 or 50+ uniform installations.',
       serviceKey: 'bulk-windows',
-      serviceName: 'Bulk Windows Deployment',
+      serviceName: 'Bulk Windows Deployment (5 to 50+ PCs)',
       icon: Building2,
       badgeColor: 'text-purple-400 bg-purple-500/10 border-purple-500/20'
     },
@@ -84,7 +84,7 @@ export function ProblemSelector({ onSelectProblem }: ProblemSelectorProps) {
       title: 'PASSWORD / ACCOUNT ACCESS',
       symptom: 'Forgotten local Windows password, PIN failure, or BitLocker recovery key guidance (Authorized only).',
       serviceKey: 'account-access',
-      serviceName: 'Authorized Account Access Help',
+      serviceName: 'Authorized Windows Account Access Help',
       icon: KeyRound,
       badgeColor: 'text-orange-400 bg-orange-500/10 border-orange-500/20'
     }

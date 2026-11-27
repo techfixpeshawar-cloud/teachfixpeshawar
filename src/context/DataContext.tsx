@@ -38,6 +38,7 @@ import type {
   FAQItem,
   CaseStudy,
   PageSectionsData,
+  WebsiteContent,
 } from '../types';
 import type { Settings, User } from '../types/firestore';
 
@@ -87,7 +88,7 @@ export const SITE_DEFAULTS: Settings = {
   phoneNumber: '+92 327 5526107',
   whatsappNumber: '+92 327 5526107',
   email: 'techfixpeshawar@gmail.com',
-  businessHours: 'Monday – Saturday: 9:00 AM – 8:00 PM',
+  businessHours: 'Monday – Saturday: 9:00 AM – 8:30 PM',
   serviceAreaCity: 'Peshawar, Khyber Pakhtunkhwa',
   visitFeeStarting: 'Rs. 500',
   technicianName: 'Safiullah',
@@ -116,6 +117,12 @@ export interface DataContextType {
   faqs: FAQItem[];
   caseStudies: CaseStudy[];
   pageSections: PageSectionsData;
+  websiteContent: WebsiteContent;
+  // True once the Firestore services listener has fired at least once
+  // (even with an empty snapshot). Before that, services === [] means
+  // "not loaded yet", not "no services" — pages must show a loading state
+  // instead of "All Services (0)".
+  servicesLoaded: boolean;
 
   // Auth
   currentUser: User | null;
@@ -173,6 +180,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [faqs, setFaqs] = useState<FAQItem[]>(fallbackFaqs);
   const [caseStudies, setCaseStudies] = useState<CaseStudy[]>(fallbackCaseStudies);
   const [pageSections, setPageSections] = useState<PageSectionsData>(defaultPageSections);
+  const [websiteContent, setWebsiteContent] = useState<WebsiteContent>({});
+  const [servicesLoaded, setServicesLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const [selectedServiceForBooking, setSelectedServiceForBooking] = useState('');
@@ -221,6 +230,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
         if (data.pageSections) {
           setPageSections(data.pageSections);
         }
+        // Website content (hero headline, announcement, SEO) — previously
+        // fetched by /api/data but never stored, so the Hero hardcoded its
+        // own headline and disagreed with the CMS.
+        if (data.websiteContent) setWebsiteContent(data.websiteContent);
       }
     } catch (err) {
       console.warn('[DataContext] loadData error (handled gracefully):', err);
@@ -334,6 +347,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         });
         liveServices.sort((a, b) => a.order - b.order);
         setServices(liveServices);
+        setServicesLoaded(true);
       },
       (err) => console.warn('[DataContext] Services snapshot error:', err),
     );
@@ -430,6 +444,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         faqs,
         caseStudies,
         pageSections,
+        websiteContent,
+        servicesLoaded,
         currentUser,
         isAdmin,
         loading,

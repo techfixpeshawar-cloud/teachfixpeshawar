@@ -1,4 +1,5 @@
-import { MessageSquare, MessageCircle, CalendarCheck, Home, ArrowRight } from 'lucide-react';
+import { useState } from 'react';
+import { MessageSquare, MessageCircle, CalendarCheck, Home, ArrowRight, X } from 'lucide-react';
 import { SiteSettings, WorkflowStepItem } from '../types';
 import { getWhatsAppLink } from '../utils/whatsapp';
 
@@ -63,6 +64,13 @@ export function WorkflowSteps({ settings, customSteps, onOpenBooking }: Workflow
 
   const steps = rawSteps.filter((s) => s.status !== 'unpublished');
 
+  // The live audit found the step cards did nothing when clicked. Each card
+  // is now a button that opens a detail panel below the grid explaining
+  // what happens in that step and what to do next.
+  const [selectedIdx, setSelectedIdx] = useState<number | null>(null);
+  const selectedStep = selectedIdx !== null ? steps[selectedIdx] : null;
+  const nextStep = selectedIdx !== null && selectedIdx < steps.length - 1 ? steps[selectedIdx + 1] : null;
+
   return (
     <section id="how-it-works" className="py-14 sm:py-20 bg-slate-950/60 border-y border-slate-900 relative">
       <div className="mx-auto max-w-7xl px-4 sm:px-6">
@@ -84,10 +92,16 @@ export function WorkflowSteps({ settings, customSteps, onOpenBooking }: Workflow
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 relative">
           {steps.map((step, idx) => {
             const Icon = step.icon;
+            const isSelected = selectedIdx === idx;
             return (
-              <div
+              <button
                 key={step.num}
-                className="relative rounded-2xl skeuo-card p-6 transition-all flex flex-col justify-between"
+                type="button"
+                onClick={() => setSelectedIdx(isSelected ? null : idx)}
+                aria-expanded={isSelected}
+                className={`relative rounded-2xl skeuo-card p-6 transition-all flex flex-col justify-between text-left cursor-pointer hover:border-blue-500/50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 ${
+                  isSelected ? 'border-blue-500/70 ring-1 ring-blue-500/50' : ''
+                }`}
               >
                 <div>
                   <div className="flex items-center justify-between mb-4">
@@ -109,13 +123,60 @@ export function WorkflowSteps({ settings, customSteps, onOpenBooking }: Workflow
                 </div>
 
                 <div className="mt-6 pt-3 border-t border-slate-800/80 flex items-center justify-between text-xs text-slate-400 font-mono">
-                  <span>Peshawar On-Site</span>
+                  <span>{isSelected ? 'Tap to close details' : 'Tap for details'}</span>
                   {idx < 3 && <span className="hidden lg:block text-slate-500">Next →</span>}
                 </div>
-              </div>
+              </button>
             );
           })}
         </div>
+
+        {/* Step detail panel — opens when a card is tapped */}
+        {selectedStep && (
+          <div className="mt-6 rounded-2xl skeuo-panel p-5 sm:p-6 relative">
+            <button
+              type="button"
+              onClick={() => setSelectedIdx(null)}
+              aria-label="Close step details"
+              className="absolute top-3 right-3 p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            >
+              <X className="h-4 w-4" />
+            </button>
+            <div className="text-xs font-mono font-bold text-blue-400 tracking-wider">
+              {selectedStep.num}
+            </div>
+            <h3 className="text-lg font-bold text-white mt-1 font-mono">
+              {selectedStep.title}
+            </h3>
+            <p className="text-sm text-slate-300 leading-relaxed mt-2 max-w-2xl">
+              {selectedStep.desc}
+            </p>
+            {nextStep && (
+              <p className="text-xs text-slate-400 mt-3">
+                Next: <span className="text-slate-200 font-semibold">{nextStep.num} — {nextStep.title}</span> — {nextStep.desc}
+              </p>
+            )}
+            <div className="flex flex-wrap gap-3 mt-4">
+              <button
+                type="button"
+                onClick={onOpenBooking}
+                className="inline-flex items-center gap-2 rounded-xl skeuo-btn-primary px-4 py-2.5 text-xs font-bold text-white cursor-pointer font-mono"
+              >
+                <span>Start with this step — Book Appointment</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-2 rounded-xl skeuo-btn-emerald px-4 py-2.5 text-xs font-bold text-emerald-200 cursor-pointer font-mono"
+              >
+                <MessageCircle className="h-4 w-4 text-emerald-300" />
+                <span>Ask on WhatsApp</span>
+              </a>
+            </div>
+          </div>
+        )}
 
         {/* CTA Banner inside steps */}
         <div className="mt-10 rounded-2xl skeuo-panel p-5 sm:p-6 flex flex-col sm:flex-row items-center justify-between gap-4 relative">

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Breadcrumb } from '../components/Breadcrumb';
 import { PageConnector } from '../components/PageConnector';
 import { BookingForm } from '../components/BookingForm';
@@ -42,6 +42,19 @@ export function ContactPage({
   onNavigate
 }: ContactPageProps) {
   const [inquiryModalOpen, setInquiryModalOpen] = useState(false);
+  // Arriving from a Book button (or a /contact?service=… link) must land on
+  // the booking form, not at the top of the page. The old code scrolled to
+  // top on navigation, so /contact often landed at the footer and the form
+  // never pre-selected visibly. Scroll to the form anchor once on mount
+  // when a service/problem was requested.
+  useEffect(() => {
+    if (initialService || initialProblem) {
+      const t = window.setTimeout(() => {
+        document.getElementById('booking-form-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }, 150);
+      return () => window.clearTimeout(t);
+    }
+  }, [initialService, initialProblem]);
   // Booking Tracker State
   const [trackId, setTrackId] = useState('');
   const [trackResult, setTrackResult] = useState<any>(null);
@@ -87,19 +100,20 @@ export function ContactPage({
     }
   };
 
-  const defaultPeshawarAreas = [
-    { name: 'University Town', speed: '20 - 40 Mins', note: 'Fast Dispatch', status: 'published' },
-    { name: 'Hayatabad (Phases 1 - 7)', speed: '30 - 50 Mins', note: 'Daily Coverage', status: 'published' },
-    { name: 'Board Bazaar & Tehkal', speed: '20 - 35 Mins', note: 'Fast Dispatch', status: 'published' },
-    { name: 'UoA / UoP Campus & Hostels', speed: '15 - 30 Mins', note: 'Direct Access', status: 'published' },
-    { name: 'Saddar &Cantt Areas', speed: '30 - 50 Mins', note: 'Daily Coverage', status: 'published' },
-    { name: 'Warsak Road & Surrounds', speed: '35 - 55 Mins', note: 'Scheduled Visits', status: 'published' },
-    { name: 'Ring Road & Gulbahar', speed: '35 - 55 Mins', note: 'Daily Coverage', status: 'published' },
-    { name: 'Dalazak Road & Kohat Road', speed: '45 - 65 Mins', note: 'Scheduled Visits', status: 'published' }
-  ];
-
-  const rawAreas = (pageMeta?.peshawarAreas && pageMeta.peshawarAreas.length > 0) ? pageMeta.peshawarAreas : defaultPeshawarAreas;
-  const peshawarAreas = rawAreas.filter((a: any) => a.status !== 'unpublished');
+  // Coverage areas — ONE source of truth. The old code hardcoded a
+  // different 8-area list here while the booking dropdown used the
+  // serviceAreas list (13) and Business & Areas showed 10, so the counts
+  // disagreed everywhere. CMS custom areas (pageMeta.peshawarAreas) win
+  // when set; otherwise derive the grid from the same serviceAreas list
+  // the booking form uses.
+  const peshawarAreas = (pageMeta?.peshawarAreas && pageMeta.peshawarAreas.length > 0)
+    ? pageMeta.peshawarAreas.filter((a: any) => a.status !== 'unpublished')
+    : serviceAreas.map((name) => ({
+        name,
+        speed: 'On-site dispatch',
+        note: 'Peshawar',
+        status: 'published',
+      }));
 
   const connectorLinks = [
     {
@@ -298,7 +312,7 @@ export function ContactPage({
                 Working Hours
               </h3>
               <p className="text-xs text-slate-400 mt-1">
-                9:00 AM – 8:00 PM • Peshawar & Surrounds
+                9:00 AM – 8:30 PM • Peshawar & Surrounds
               </p>
             </div>
             <div className="mt-4 pt-3 border-t border-slate-800 text-[11px] text-slate-400">
@@ -367,7 +381,7 @@ export function ContactPage({
         </div>
 
         {/* Main Interactive Booking Form Component */}
-        <div id="booking-form-anchor">
+        <div id="booking-form-anchor" className="scroll-mt-24">
           <BookingForm
             services={services}
             serviceAreas={serviceAreas}

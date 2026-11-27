@@ -1,21 +1,32 @@
 import { useState } from 'react';
 import { ShieldCheck, MessageSquare, Calendar, CheckCircle2, ArrowRight, MapPin, Laptop, HardDrive, Cpu, Database, Wrench, UserCheck, Clock, Star, Zap } from 'lucide-react';
-import { SiteSettings } from '../types';
+import { SiteSettings, WebsiteContent } from '../types';
 import { getWhatsAppLink } from '../utils/whatsapp';
 
 interface HeroProps {
   settings: SiteSettings;
+  // CMS website content (Admin → Website). When the admin edits the hero
+  // headline in the CMS, the public homepage must show that text — the old
+  // code hardcoded its own headline, so the CMS and the homepage disagreed.
+  websiteContent?: WebsiteContent;
   onOpenBooking: () => void;
 }
 
 const DEFAULT_PORTRAIT = '/uploads/technician-portrait-1789213477063.jpg';
 
-export function Hero({ settings, onOpenBooking }: HeroProps) {
+export function Hero({ settings, websiteContent, onOpenBooking }: HeroProps) {
   const [imgError, setImgError] = useState(false);
   const whatsappUrl = getWhatsAppLink(
     settings.whatsappNumber,
     "Hello! I have a computer problem. I'd like to book an on-site visit in Peshawar."
   );
+
+  // CMS headline wins when set; otherwise the designed default headline.
+  // The CMS headline is a single line of text, so render it plain; the
+  // default is split across two lines with the amber accent.
+  const cmsHeadline = websiteContent?.heroHeadline?.trim();
+  const cmsSubheadline = websiteContent?.heroSubheadline?.trim();
+  const ctaLabel = websiteContent?.ctaButtonText?.trim() || 'Book a Service Visit';
 
   const photoSrc = !imgError && settings.technicianPhoto && settings.technicianPhoto.trim() !== '' 
     ? settings.technicianPhoto 
@@ -41,15 +52,22 @@ export function Hero({ settings, onOpenBooking }: HeroProps) {
 
             {/* Main headline */}
             <h1 className="text-3xl sm:text-5xl lg:text-6xl font-extrabold tracking-tight text-white leading-[1.15] mb-5">
-              Computer Problem? <br />
-              <span className="text-amber-400">
-                We'll Come to You.
-              </span>
+              {cmsHeadline ? (
+                cmsHeadline
+              ) : (
+                <>
+                  Computer Problem? <br />
+                  <span className="text-amber-400">
+                    We'll Come to You.
+                  </span>
+                </>
+              )}
             </h1>
 
             {/* Supporting text */}
             <p className="text-base sm:text-lg text-stone-300 leading-relaxed mb-6 max-w-2xl font-sans">
-              Expert on-site & remote computer support in Peshawar. Windows, repairs, upgrades, and more — for home, office and students.
+              {cmsSubheadline ||
+                'Expert on-site & remote computer support in Peshawar. Windows, repairs, upgrades, and more — for home, office and students.'}
             </p>
 
             {/* Action Buttons */}
@@ -59,7 +77,7 @@ export function Hero({ settings, onOpenBooking }: HeroProps) {
                 className="skeuo-btn-primary inline-flex items-center justify-center gap-2.5 rounded-xl px-7 py-3.5 text-sm font-bold text-white shadow-xl cursor-pointer"
               >
                 <Calendar className="h-4 w-4" />
-                <span className="tracking-wide text-xs sm:text-sm">Book a Service Visit</span>
+                <span className="tracking-wide text-xs sm:text-sm">{ctaLabel}</span>
               </button>
 
               <a

@@ -280,10 +280,10 @@ async function loadSettingsFromFirestore(): Promise<Record<string, any> | null> 
 // ─────────────────────────────────────────────────────────────────
 // Problem Leads — Firestore Persistence
 // ─────────────────────────────────────────────────────────────────
-async function saveProblemLeadToFirestore(lead: any): Promise<void> {
+async function saveProblemLeadToFirestore(lead: any): Promise<boolean> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !lead?.id) return;
+    if (!fsDb || !lead?.id) return false;
     const clean: any = {};
     for (const [k, v] of Object.entries(lead)) {
       if (typeof v !== 'function' && typeof v !== 'undefined') clean[k] = v;
@@ -294,26 +294,26 @@ async function saveProblemLeadToFirestore(lead: any): Promise<void> {
       _updatedAt: new Date().toISOString()
     }, { merge: true });
     console.log(`[FIRESTORE] ✅ Problem lead saved: ${lead.id}`);
-  } catch (err) {
+    return true;  } catch (err) {
     console.error(`[FIRESTORE] ❌ Problem lead save failed (${lead?.id}):`, err);
-  }
+    return false;  }
 }
 
-async function deleteProblemLeadFromFirestore(id: string): Promise<void> {
+async function deleteProblemLeadFromFirestore(id: string): Promise<boolean> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !id) return;
+    if (!fsDb || !id) return false;
     await fsDb.collection('inquiries').doc(String(id)).delete();
     console.log(`[FIRESTORE] ✅ Problem lead deleted: ${id}`);
-  } catch (err) {
+    return true;  } catch (err) {
     console.error(`[FIRESTORE] ❌ Problem lead delete failed (${id}):`, err);
-  }
+    return false;  }
 }
 
-async function loadProblemLeadsFromFirestore(): Promise<any[]> {
+async function loadProblemLeadsFromFirestore(): Promise<any[] | null> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb) return [];
+    if (!fsDb) return null;
     const snap = await fsDb.collection('inquiries').get();
     if (!snap.empty) {
       const items: any[] = [];
@@ -330,7 +330,7 @@ async function loadProblemLeadsFromFirestore(): Promise<any[]> {
     }
   } catch (err) {
     console.error('[FIRESTORE] ❌ Problem leads load failed:', err);
-  }
+    return null;  }
   return [];
 }
 
@@ -358,22 +358,26 @@ async function saveProblemSolutionsToFirestore(solutions: any[]): Promise<void> 
   }
 }
 
-async function loadProblemSolutionsFromFirestore(): Promise<any[] | null> {
+// Tri-state: { exists, items } when the doc exists (items may be [] when the
+// admin deleted every solution — that is a real empty list, NOT a reason to
+// re-seed); null when the doc does not exist yet (first run — seeding is
+// allowed) OR when the read failed (never seed on an error).
+async function loadProblemSolutionsFromFirestore(): Promise<{ exists: boolean; items: any[] } | null> {
   try {
     const fsDb = getFirestoreInstance();
     if (!fsDb) return null;
     const snap = await fsDb.collection('settings').doc('problem_solutions').get();
     if (snap.exists) {
       const data: any = snap.data();
-      if (Array.isArray(data?.items)) {
-        console.log(`[FIRESTORE] ✅ ${data.items.length} Problem solutions loaded from Firestore`);
-        return data.items;
-      }
+      const items = Array.isArray(data?.items) ? data.items : [];
+      console.log(`[FIRESTORE] ✅ ${items.length} Problem solutions loaded from Firestore`);
+      return { exists: true, items };
     }
+    return { exists: false, items: [] };
   } catch (err) {
     console.error('[FIRESTORE] ❌ Problem solutions load failed:', err);
+    return null;
   }
-  return null;
 }
 
 // ─────────────────────────────────────────────────────────────────
@@ -438,25 +442,31 @@ async function saveBookingToFirestore(booking: any): Promise<void> {
   }
 }
 
-async function deleteBookingFromFirestore(id: string): Promise<void> {
+async function deleteBookingFromFirestore(id: string): Promise<boolean> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !id) return;
+    if (!fsDb || !id) return false;
+    // Also remove the per-booking shadow lead the client writes to
+    // `inquiries` as `inq-<bookingId>` (api.ts submitServiceRequest), so a
+    // deleted booking does not leave a phantom lead behind.
     await Promise.all([
       fsDb.collection('requests').doc(String(id)).delete(),
       fsDb.collection('bookings').doc(String(id)).delete(),
-      fsDb.collection('serviceRequests').doc(String(id)).delete()
+      fsDb.collection('serviceRequests').doc(String(id)).delete(),
+      fsDb.collection('inquiries').doc(`inq-${String(id)}`).delete()
     ]);
     console.log(`[FIRESTORE] ✅ Booking deleted: ${id}`);
+    return true;
   } catch (err) {
     console.error(`[FIRESTORE] ❌ Booking delete failed (${id}):`, err);
+    return false;
   }
 }
 
-async function loadBookingsFromFirestore(): Promise<any[]> {
+async function loadBookingsFromFirestore(): Promise<any[] | null> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb) return [];
+    if (!fsDb) return null;
 
     const [reqSnap, inqSnap, custSnap] = await Promise.all([
       fsDb.collection('requests').get(),
@@ -515,14 +525,14 @@ async function loadBookingsFromFirestore(): Promise<any[]> {
     }
   } catch (err) {
     console.error('[FIRESTORE] ❌ Bookings load failed:', err);
-  }
+    return null;  }
   return [];
 }
 
-async function saveInquiryToFirestore(inquiry: any): Promise<void> {
+async function saveInquiryToFirestore(inquiry: any): Promise<boolean> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !inquiry?.id) return;
+    if (!fsDb || !inquiry?.id) return false;
     const clean: any = {};
     for (const [k, v] of Object.entries(inquiry)) {
       if (typeof v !== 'function' && typeof v !== 'undefined') clean[k] = v;
@@ -538,8 +548,10 @@ async function saveInquiryToFirestore(inquiry: any): Promise<void> {
       _updatedAt: new Date().toISOString()
     }, { merge: true });
     console.log(`[FIRESTORE] ✅ Inquiry saved: ${inquiry.id} | HasEmail=${Boolean(clean.email)}`);
+    return true;
   } catch (err) {
     console.error(`[FIRESTORE] ❌ Inquiry save failed (${inquiry?.id}):`, err);
+    return false;
   }
 }
 
@@ -554,10 +566,10 @@ async function deleteInquiryFromFirestore(id: string): Promise<void> {
   }
 }
 
-async function loadInquiriesFromFirestore(): Promise<any[]> {
+async function loadInquiriesFromFirestore(): Promise<any[] | null> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb) return [];
+    if (!fsDb) return null;
     const snap = await fsDb.collection('inquiries').get();
     if (!snap.empty) {
       const items: any[] = [];
@@ -578,7 +590,7 @@ async function loadInquiriesFromFirestore(): Promise<any[]> {
     }
   } catch (err) {
     console.error('[FIRESTORE] ❌ Inquiries load failed:', err);
-  }
+    return null;  }
   return [];
 }
 
@@ -595,10 +607,10 @@ function normalizeServiceStatus(status: any): 'active' | 'inactive' {
   return 'inactive';
 }
 
-async function saveServiceToFirestore(service: any): Promise<void> {
+async function saveServiceToFirestore(service: any): Promise<boolean> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !service?.id) return;
+    if (!fsDb || !service?.id) return false;
     const clean: any = {};
     for (const [k, v] of Object.entries(service)) {
       if (typeof v !== 'function' && typeof v !== 'undefined') clean[k] = v;
@@ -610,8 +622,10 @@ async function saveServiceToFirestore(service: any): Promise<void> {
       _updatedAt: new Date().toISOString()
     }, { merge: true });
     console.log(`[FIRESTORE] ✅ Service saved: ${service.id} (${service.title})`);
+    return true;
   } catch (err) {
     console.error(`[FIRESTORE] ❌ Service save failed (${service?.id}):`, err);
+    return false;
   }
 }
 
@@ -661,10 +675,10 @@ async function deleteServiceFromFirestore(id: string): Promise<boolean> {
   }
 }
 
-async function loadServicesFromFirestore(): Promise<any[]> {
+async function loadServicesFromFirestore(): Promise<any[] | null> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb) return [];
+    if (!fsDb) return null;
     const snap = await fsDb.collection('services').get();
     if (!snap.empty) {
       const items: any[] = [];
@@ -681,17 +695,17 @@ async function loadServicesFromFirestore(): Promise<any[]> {
     }
   } catch (err) {
     console.error('[FIRESTORE] ❌ Services load failed:', err);
-  }
+    return null;  }
   return [];
 }
 
 // ─────────────────────────────────────────────────────────────────
 // FAQs — Firestore Persistence
 // ─────────────────────────────────────────────────────────────────
-async function saveFaqToFirestore(faq: any): Promise<void> {
+async function saveFaqToFirestore(faq: any): Promise<boolean> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !faq?.id) return;
+    if (!fsDb || !faq?.id) return false;
     const clean: any = {};
     for (const [k, v] of Object.entries(faq)) {
       if (typeof v !== 'function' && typeof v !== 'undefined') clean[k] = v;
@@ -701,8 +715,10 @@ async function saveFaqToFirestore(faq: any): Promise<void> {
       _updatedAt: new Date().toISOString()
     }, { merge: true });
     console.log(`[FIRESTORE] ✅ FAQ saved: ${faq.id}`);
+    return true;
   } catch (err) {
     console.error(`[FIRESTORE] ❌ FAQ save failed (${faq?.id}):`, err);
+    return false;
   }
 }
 
@@ -717,10 +733,10 @@ async function deleteFaqFromFirestore(id: string): Promise<void> {
   }
 }
 
-async function loadFaqsFromFirestore(): Promise<any[]> {
+async function loadFaqsFromFirestore(): Promise<any[] | null> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb) return [];
+    if (!fsDb) return null;
     const snap = await fsDb.collection('faq').get();
     if (!snap.empty) {
       const items: any[] = [];
@@ -734,17 +750,17 @@ async function loadFaqsFromFirestore(): Promise<any[]> {
     }
   } catch (err) {
     console.error('[FIRESTORE] ❌ FAQs load failed:', err);
-  }
+    return null;  }
   return [];
 }
 
 // ─────────────────────────────────────────────────────────────────
 // Case Studies — Firestore Persistence
 // ─────────────────────────────────────────────────────────────────
-async function saveCaseStudyToFirestore(cs: any): Promise<void> {
+async function saveCaseStudyToFirestore(cs: any): Promise<boolean> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !cs?.id) return;
+    if (!fsDb || !cs?.id) return false;
     const clean: any = {};
     for (const [k, v] of Object.entries(cs)) {
       if (typeof v !== 'function' && typeof v !== 'undefined') clean[k] = v;
@@ -754,9 +770,9 @@ async function saveCaseStudyToFirestore(cs: any): Promise<void> {
       _updatedAt: new Date().toISOString()
     }, { merge: true });
     console.log(`[FIRESTORE] ✅ Case Study saved: ${cs.id}`);
-  } catch (err) {
+    return true;  } catch (err) {
     console.error(`[FIRESTORE] ❌ Case Study save failed (${cs?.id}):`, err);
-  }
+    return false;  }
 }
 
 async function deleteCaseStudyFromFirestore(id: string): Promise<void> {
@@ -770,10 +786,10 @@ async function deleteCaseStudyFromFirestore(id: string): Promise<void> {
   }
 }
 
-async function loadCaseStudiesFromFirestore(): Promise<any[]> {
+async function loadCaseStudiesFromFirestore(): Promise<any[] | null> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb) return [];
+    if (!fsDb) return null;
     const snap = await fsDb.collection('caseStudies').get();
     if (!snap.empty) {
       const items: any[] = [];
@@ -787,17 +803,17 @@ async function loadCaseStudiesFromFirestore(): Promise<any[]> {
     }
   } catch (err) {
     console.error('[FIRESTORE] ❌ Case Studies load failed:', err);
-  }
+    return null;  }
   return [];
 }
 
 // ─────────────────────────────────────────────────────────────────
 // Customers — Firestore Persistence
 // ─────────────────────────────────────────────────────────────────
-async function saveCustomerToFirestore(cust: any): Promise<void> {
+async function saveCustomerToFirestore(cust: any): Promise<boolean> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !cust?.id) return;
+    if (!fsDb || !cust?.id) return false;
     const clean: any = {};
     for (const [k, v] of Object.entries(cust)) {
       if (typeof v !== 'function' && typeof v !== 'undefined') clean[k] = v;
@@ -807,26 +823,28 @@ async function saveCustomerToFirestore(cust: any): Promise<void> {
       _updatedAt: new Date().toISOString()
     }, { merge: true });
     console.log(`[FIRESTORE] ✅ Customer saved: ${cust.id} (${cust.name})`);
-  } catch (err) {
+    return true;  } catch (err) {
     console.error(`[FIRESTORE] ❌ Customer save failed (${cust?.id}):`, err);
-  }
+    return false;  }
 }
 
-async function deleteCustomerFromFirestore(id: string): Promise<void> {
+async function deleteCustomerFromFirestore(id: string): Promise<boolean> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb || !id) return;
+    if (!fsDb || !id) return false;
     await fsDb.collection('customers').doc(String(id)).delete();
     console.log(`[FIRESTORE] ✅ Customer deleted: ${id}`);
+    return true;
   } catch (err) {
     console.error(`[FIRESTORE] ❌ Customer delete failed (${id}):`, err);
+    return false;
   }
 }
 
-async function loadCustomersFromFirestore(): Promise<any[]> {
+async function loadCustomersFromFirestore(): Promise<any[] | null> {
   try {
     const fsDb = getFirestoreInstance();
-    if (!fsDb) return [];
+    if (!fsDb) return null;
     const snap = await fsDb.collection('customers').get();
     if (!snap.empty) {
       const items: any[] = [];
@@ -840,7 +858,7 @@ async function loadCustomersFromFirestore(): Promise<any[]> {
     }
   } catch (err) {
     console.error('[FIRESTORE] ❌ Customers load failed:', err);
-  }
+    return null;  }
   return [];
 }
 
@@ -991,6 +1009,11 @@ export async function ensureFreshEmailSettings(forceRefresh = false): Promise<vo
     const firestoreSettings = await loadSettingsFromFirestore();
     if (firestoreSettings && typeof firestoreSettings === 'object' && Object.keys(firestoreSettings).length > 0) {
       db.settings = { ...db.settings, ...firestoreSettings };
+      // Areas have ONE source: the Firestore settings list. Without this the
+      // server kept serving the seed areas while admin showed the edited list.
+      if (Array.isArray(db.settings.serviceAreas) && db.settings.serviceAreas.length > 0) {
+        db.serviceAreas = db.settings.serviceAreas;
+      }
       NOTIFICATION_DESTINATION = getNotificationDestination();
     }
     lastSettingsSyncMs = Date.now();
@@ -2740,6 +2763,11 @@ const firestoreReady: Promise<void> = new Promise(resolve => { _firestoreReadyRe
     const firestoreSettings = await loadSettingsFromFirestore();
     if (firestoreSettings && typeof firestoreSettings === 'object' && Object.keys(firestoreSettings).length > 0) {
       db.settings = { ...db.settings, ...firestoreSettings };
+      // Areas have ONE source: the Firestore settings list. Without this the
+      // server kept serving the seed areas while admin showed the edited list.
+      if (Array.isArray(db.settings.serviceAreas) && db.settings.serviceAreas.length > 0) {
+        db.serviceAreas = db.settings.serviceAreas;
+      }
       NOTIFICATION_DESTINATION = getNotificationDestination();
       if (db.settings.resendApiKey)       process.env.RESEND_API_KEY            = db.settings.resendApiKey;
       if (db.settings.resendFromEmail)    process.env.RESEND_FROM               = db.settings.resendFromEmail;
@@ -2749,62 +2777,78 @@ const firestoreReady: Promise<void> = new Promise(resolve => { _firestoreReadyRe
       console.log('[FIRESTORE] ✅ db.settings overlaid from Firestore on startup');
     }
 
-    // Problem Solutions overlay & initial seed
+    // Problem Solutions overlay & initial seed. The old code re-seeded from
+    // the local list whenever Firestore came back empty — so deleting every
+    // solution in admin was undone by the next cold start. Seed ONLY when
+    // the Firestore doc does not exist at all (first run); an existing doc
+    // with zero items is a deliberate empty list.
     const firestoreSolutions = await loadProblemSolutionsFromFirestore();
-    if (Array.isArray(firestoreSolutions) && firestoreSolutions.length > 0) {
-      db.problemSolutions = firestoreSolutions;
-      console.log(`[FIRESTORE] ✅ db.problemSolutions overlaid (${firestoreSolutions.length} items) from Firestore on startup`);
-    } else if (Array.isArray(db.problemSolutions) && db.problemSolutions.length > 0) {
-      // Seed existing repository solutions into Firestore once so Firestore becomes authoritative
+    if (firestoreSolutions && firestoreSolutions.exists) {
+      db.problemSolutions = firestoreSolutions.items;
+      console.log(`[FIRESTORE] ✅ db.problemSolutions overlaid (${firestoreSolutions.items.length} items) from Firestore on startup`);
+    } else if (firestoreSolutions && !firestoreSolutions.exists && Array.isArray(db.problemSolutions) && db.problemSolutions.length > 0) {
+      // First run only: seed existing repository solutions into Firestore so Firestore becomes authoritative
       await saveProblemSolutionsToFirestore(db.problemSolutions);
       console.log(`[FIRESTORE] ✅ Seeded initial ${db.problemSolutions.length} problem solutions to Firestore`);
     }
 
     // Problem Leads overlay
     const firestoreLeads = await loadProblemLeadsFromFirestore();
-    if (Array.isArray(firestoreLeads) && firestoreLeads.length > 0) {
+    if (firestoreLeads !== null) {
       db.problemLeads = firestoreLeads;
       console.log(`[FIRESTORE] ✅ db.problemLeads overlaid (${firestoreLeads.length} items) from Firestore on startup`);
     }
 
     // Inquiries overlay
     const firestoreInquiries = await loadInquiriesFromFirestore();
-    if (Array.isArray(firestoreInquiries) && firestoreInquiries.length > 0) {
+    if (firestoreInquiries !== null) {
+      // Firestore is authoritative: an empty collection really clears
+      // the list (the old length>0 guard resurrected seed data instead).
       db.inquiries = firestoreInquiries;
       console.log(`[FIRESTORE] ✅ db.inquiries overlaid (${firestoreInquiries.length} items) from Firestore on startup`);
     }
 
     // Bookings overlay
     const firestoreBookings = await loadBookingsFromFirestore();
-    if (Array.isArray(firestoreBookings) && firestoreBookings.length > 0) {
+    if (firestoreBookings !== null) {
+      // Firestore is authoritative: an empty collection really clears
+      // the list (the old length>0 guard resurrected seed data instead).
       db.bookings = firestoreBookings;
       console.log(`[FIRESTORE] ✅ db.bookings overlaid (${firestoreBookings.length} items) from Firestore on startup`);
     }
 
     // Services overlay
     const firestoreServices = await loadServicesFromFirestore();
-    if (Array.isArray(firestoreServices) && firestoreServices.length > 0) {
+    if (firestoreServices !== null) {
+      // Firestore is authoritative: an empty collection really clears
+      // the list (the old length>0 guard resurrected seed data instead).
       db.services = firestoreServices;
       console.log(`[FIRESTORE] ✅ db.services overlaid (${firestoreServices.length} items) from Firestore on startup`);
     }
 
     // FAQs overlay
     const firestoreFaqs = await loadFaqsFromFirestore();
-    if (Array.isArray(firestoreFaqs) && firestoreFaqs.length > 0) {
+    if (firestoreFaqs !== null) {
+      // Firestore is authoritative: an empty collection really clears
+      // the list (the old length>0 guard resurrected seed data instead).
       db.faqs = firestoreFaqs;
       console.log(`[FIRESTORE] ✅ db.faqs overlaid (${firestoreFaqs.length} items) from Firestore on startup`);
     }
 
     // Case Studies overlay
     const firestoreCaseStudies = await loadCaseStudiesFromFirestore();
-    if (Array.isArray(firestoreCaseStudies) && firestoreCaseStudies.length > 0) {
+    if (firestoreCaseStudies !== null) {
+      // Firestore is authoritative: an empty collection really clears
+      // the list (the old length>0 guard resurrected seed data instead).
       db.caseStudies = firestoreCaseStudies;
       console.log(`[FIRESTORE] ✅ db.caseStudies overlaid (${firestoreCaseStudies.length} items) from Firestore on startup`);
     }
 
     // Customers overlay
     const firestoreCustomers = await loadCustomersFromFirestore();
-    if (Array.isArray(firestoreCustomers) && firestoreCustomers.length > 0) {
+    if (firestoreCustomers !== null) {
+      // Firestore is authoritative: an empty collection really clears
+      // the list (the old length>0 guard resurrected seed data instead).
       db.customers = firestoreCustomers;
       console.log(`[FIRESTORE] ✅ db.customers overlaid (${firestoreCustomers.length} items) from Firestore on startup`);
     }
@@ -3861,7 +3905,7 @@ app.post('/api/inquiries/:id/resend-email', checkAdminAuth, handleResendInquiryE
 app.post('/api/contact/:id/resend-email', checkAdminAuth, handleResendInquiryEmail);
 
 // PATCH endpoint to update inquiry status
-app.patch('/api/inquiries/:id', checkAdminAuth, (req, res) => {
+app.patch('/api/inquiries/:id', checkAdminAuth, async (req, res) => {
   const { id } = req.params;
   const { status, notes } = req.body;
   const inquiry: any = (db.inquiries || []).find((inq: any) => inq.id === id);
@@ -3873,8 +3917,13 @@ app.patch('/api/inquiries/:id', checkAdminAuth, (req, res) => {
   if (notes !== undefined) inquiry.adminNotes = notes;
   inquiry.updatedAt = new Date().toISOString();
 
+  // The old code only updated the in-memory copy (+ ephemeral /tmp file), so
+  // the status change was lost on the next cold start. Persist it; the
+  // client also writes Firestore, so a failed server save is reported
+  // rather than silently dropped.
+  const firestoreSaved = await saveInquiryToFirestore(inquiry);
   saveDb();
-  res.json({ success: true, inquiry });
+  res.json({ success: true, inquiry, firestoreSaved });
 });
 
 // DELETE endpoint to remove an inquiry (handles both /api/inquiries and /api/admin/inquiries)
@@ -4248,10 +4297,10 @@ app.get('/api/admin/data', checkAdminAuth, async (req, res) => {
       db.settings = { ...db.settings, ...firestoreSettings };
       NOTIFICATION_DESTINATION = getNotificationDestination();
     }
-    if (Array.isArray(firestoreInquiries) && firestoreInquiries.length > 0) {
+    if (Array.isArray(firestoreInquiries)) {
       db.inquiries = firestoreInquiries;
     }
-    if (Array.isArray(firestoreBookings) && firestoreBookings.length > 0) {
+    if (Array.isArray(firestoreBookings)) {
       db.bookings = firestoreBookings;
     }
   } catch (err) {
@@ -4500,13 +4549,21 @@ app.post('/api/admin/services', checkAdminAuth, async (req, res) => {
     turnaround: String(turnaround || '45 – 60 mins').trim(),
     icon: icon || 'Wrench',
     customIcon: customIcon || undefined,
-    status: status === 'inactive' ? 'inactive' : 'active',
+    // Canonical vocabulary: ARCHIVED/UNPUBLISHED/DRAFT must NOT become
+    // 'active' (the old ternary mapped every non-'inactive' value to active).
+    status: normalizeServiceStatus(status || 'active'),
     order: db.services.length + 1,
     workflow: Array.isArray(workflow) ? workflow : [],
     warningNote: warningNote || undefined,
     diagnosticSteps: Array.isArray(diagnosticSteps) ? diagnosticSteps : undefined
   };
 
+  // Firestore first: if the durable save fails, do not leave a service
+  // that exists only in the ephemeral /tmp copy.
+  const saved = await saveServiceToFirestore(newService);
+  if (!saved) {
+    return res.status(500).json({ error: "Service could not be saved to the database. It was not created." });
+  }
   (db.services as any[]).push(newService);
   db.activityLogs.unshift({
     id: `log-${Date.now()}`,
@@ -4517,7 +4574,6 @@ app.post('/api/admin/services', checkAdminAuth, async (req, res) => {
   });
 
   saveDb();
-  await saveServiceToFirestore(newService);
   res.status(201).json({ success: true, service: newService });
 });
 
@@ -4534,7 +4590,14 @@ app.put('/api/admin/services/:id', checkAdminAuth, async (req, res) => {
     req.body.status = normalizeServiceStatus(req.body.status);
   }
 
-  db.services[index] = { ...db.services[index], ...req.body, id };
+  const updatedService = { ...db.services[index], ...req.body, id };
+  // Firestore first: if the durable save fails, the in-memory copy must not
+  // diverge from it (the next cold start would silently revert the edit).
+  const saved = await saveServiceToFirestore(updatedService);
+  if (!saved) {
+    return res.status(500).json({ error: "Service could not be saved to the database. No changes were applied." });
+  }
+  db.services[index] = updatedService;
   db.activityLogs.unshift({
     id: `log-${Date.now()}`,
     action: "Service Updated",
@@ -4544,7 +4607,6 @@ app.put('/api/admin/services/:id', checkAdminAuth, async (req, res) => {
   });
 
   saveDb();
-  await saveServiceToFirestore(db.services[index]);
   res.json({ success: true, service: db.services[index] });
 });
 
@@ -4588,7 +4650,12 @@ const handleToggleService = async (req: any, res: any) => {
 
   const currentStatus = db.services[index].status;
   const newStatus = (currentStatus === 'active' || currentStatus === 'published') ? 'inactive' : 'active';
-  db.services[index].status = newStatus;
+  const toggledService = { ...db.services[index], status: newStatus };
+  const saved = await saveServiceToFirestore(toggledService);
+  if (!saved) {
+    return res.status(500).json({ error: "Service status could not be saved to the database. It was not changed." });
+  }
+  db.services[index] = toggledService;
   db.activityLogs.unshift({
     id: `log-${Date.now()}`,
     action: "Service Status Toggled",
@@ -4598,7 +4665,6 @@ const handleToggleService = async (req: any, res: any) => {
   });
 
   saveDb();
-  await saveServiceToFirestore(db.services[index]);
   res.json({ success: true, service: db.services[index] });
 };
 
@@ -4610,9 +4676,13 @@ app.post('/api/admin/services/:id/publish', checkAdminAuth, async (req, res) => 
   const index = db.services.findIndex((s: any) => s.id === id || s.key === id);
   if (index === -1) return res.status(404).json({ error: "Service not found" });
 
-  db.services[index].status = 'active';
+  const updatedService = { ...db.services[index], status: 'active' };
+  const saved = await saveServiceToFirestore(updatedService);
+  if (!saved) {
+    return res.status(500).json({ error: "Service status could not be saved to the database. It was not changed." });
+  }
+  db.services[index] = updatedService;
   saveDb();
-  await saveServiceToFirestore(db.services[index]);
   res.json({ success: true, service: db.services[index] });
 });
 
@@ -4621,9 +4691,13 @@ app.post('/api/admin/services/:id/unpublish', checkAdminAuth, async (req, res) =
   const index = db.services.findIndex((s: any) => s.id === id || s.key === id);
   if (index === -1) return res.status(404).json({ error: "Service not found" });
 
-  db.services[index].status = 'inactive';
+  const updatedService = { ...db.services[index], status: 'inactive' };
+  const saved = await saveServiceToFirestore(updatedService);
+  if (!saved) {
+    return res.status(500).json({ error: "Service status could not be saved to the database. It was not changed." });
+  }
+  db.services[index] = updatedService;
   saveDb();
-  await saveServiceToFirestore(db.services[index]);
   res.json({ success: true, service: db.services[index] });
 });
 
@@ -4650,18 +4724,39 @@ app.post('/api/admin/services/reorder', checkAdminAuth, async (req, res) => {
     }
   });
 
-  db.services = reordered;
+  // Normalize + save first so a failed Firestore write cannot leave the
+  // in-memory order diverged from the database.
+  const normalizedReorder = reordered.map((s: any) => ({ ...s, status: normalizeServiceStatus(s.status) }));
+  const reorderSaves = await Promise.all(normalizedReorder.map((s: any) => saveServiceToFirestore(s)));
+  if (reorderSaves.some((ok) => !ok)) {
+    return res.status(500).json({ error: "Service order could not be saved to the database. It was not changed." });
+  }
+  db.services = normalizedReorder;
   saveDb();
-  await Promise.all(db.services.map((s: any) => saveServiceToFirestore(s)));
   res.json({ success: true, services: db.services });
 });
 
 app.put('/api/admin/services', checkAdminAuth, async (req, res) => {
   const { services } = req.body;
   if (Array.isArray(services)) {
-    db.services = services;
+    // Validate + normalize every row before touching anything: the old code
+    // saved rows with no title and mapped ARCHIVED/UNPUBLISHED/DRAFT to
+    // 'active' via saveServiceToFirestore's caller-side assumptions.
+    const normalized = services.map((s: any) => ({
+      ...s,
+      title: String(s?.title || '').trim(),
+      status: normalizeServiceStatus(s?.status),
+    }));
+    const badRow = normalized.find((s: any) => !s.title);
+    if (badRow) {
+      return res.status(400).json({ error: "Every service needs a title. One row was missing it, so nothing was saved." });
+    }
+    const bulkSaves = await Promise.all(normalized.map((s: any) => saveServiceToFirestore(s)));
+    if (bulkSaves.some((ok) => !ok)) {
+      return res.status(500).json({ error: "Services could not be saved to the database. Nothing was changed." });
+    }
+    db.services = normalized;
     saveDb();
-    await Promise.all(db.services.map((s: any) => saveServiceToFirestore(s)));
     return res.json({ success: true, services: db.services });
   }
   res.status(400).json({ error: "Invalid services format" });
@@ -4850,7 +4945,9 @@ app.post('/api/problem-leads', publicApiRateLimiter, async (req, res) => {
 app.get('/api/admin/problem-leads', checkAdminAuth, async (req, res) => {
   await firestoreReady;
   const fsLeads = await loadProblemLeadsFromFirestore();
-  if (fsLeads.length > 0) {
+  // Firestore is authoritative: assign even when empty (the old length>0
+  // guard kept showing leads the admin had already deleted).
+  if (fsLeads !== null) {
     db.problemLeads = fsLeads;
   }
   res.json({ success: true, problemLeads: db.problemLeads || [] });
@@ -4859,7 +4956,14 @@ app.get('/api/admin/problem-leads', checkAdminAuth, async (req, res) => {
 app.patch('/api/admin/problem-leads/:id/status', checkAdminAuth, async (req, res) => {
   const { id } = req.params;
   const { status } = req.body;
-  const lead = (db.problemLeads || []).find((l: any) => l.id === id);
+  let lead = (db.problemLeads || []).find((l: any) => l.id === id);
+  if (!lead) {
+    // The lead may exist only in Firestore (in-memory copy is stale
+    // after a cold start). Reload before giving up.
+    const fsLeads = await loadProblemLeadsFromFirestore();
+    if (fsLeads !== null) db.problemLeads = fsLeads;
+    lead = (db.problemLeads || []).find((l: any) => l.id === id);
+  }
   if (!lead) return res.status(404).json({ error: "Lead not found" });
 
   lead.status = status;
@@ -4872,7 +4976,14 @@ app.patch('/api/admin/problem-leads/:id/status', checkAdminAuth, async (req, res
 app.post('/api/admin/problem-leads/:id/notes', checkAdminAuth, async (req, res) => {
   const { id } = req.params;
   const { notes } = req.body;
-  const lead = (db.problemLeads || []).find((l: any) => l.id === id);
+  let lead = (db.problemLeads || []).find((l: any) => l.id === id);
+  if (!lead) {
+    // The lead may exist only in Firestore (in-memory copy is stale
+    // after a cold start). Reload before giving up.
+    const fsLeads = await loadProblemLeadsFromFirestore();
+    if (fsLeads !== null) db.problemLeads = fsLeads;
+    lead = (db.problemLeads || []).find((l: any) => l.id === id);
+  }
   if (!lead) return res.status(404).json({ error: "Lead not found" });
 
   lead.technicianNotes = notes;
@@ -4884,12 +4995,28 @@ app.post('/api/admin/problem-leads/:id/notes', checkAdminAuth, async (req, res) 
 
 app.delete('/api/admin/problem-leads/:id', checkAdminAuth, async (req, res) => {
   const { id } = req.params;
-  const index = (db.problemLeads || []).findIndex((l: any) => l.id === id);
-  if (index === -1) return res.status(404).json({ error: "Lead not found" });
+  let index = (db.problemLeads || []).findIndex((l: any) => l.id === id);
+  if (index === -1) {
+    const fsLeads = await loadProblemLeadsFromFirestore();
+    if (fsLeads !== null) db.problemLeads = fsLeads;
+    index = (db.problemLeads || []).findIndex((l: any) => l.id === id);
+  }
+  if (index === -1) {
+    // Not in memory even after reload — still try the Firestore delete so a
+    // Firestore-only lead is not left behind; report honestly if it fails.
+    const removedFromFirestore = await deleteProblemLeadFromFirestore(id);
+    if (!removedFromFirestore) {
+      return res.status(404).json({ error: "Lead not found" });
+    }
+    return res.json({ success: true, removedId: id });
+  }
 
   const removed = db.problemLeads.splice(index, 1)[0];
   saveDb();
-  await deleteProblemLeadFromFirestore(id);
+  const removedFromFirestore = await deleteProblemLeadFromFirestore(id);
+  if (!removedFromFirestore) {
+    return res.status(500).json({ error: "Lead could not be deleted from the database. It is still stored there and may reappear." });
+  }
   res.json({ success: true, removedId: id });
 });
 
@@ -4910,7 +5037,20 @@ app.post('/api/admin/upload-icon', checkAdminAuth, (req, res) => {
     return res.status(400).json({ error: "Malformed base64 image data." });
   }
 
-  const ext = matches[1].replace('jpeg', 'jpg').replace('svg+xml', 'svg');
+  // The old code trusted the MIME type for the extension (including svg+xml)
+  // and never checked the bytes — an SVG upload is a stored-XSS vector and a
+  // renamed non-image passes as an icon. Reject SVG outright and verify the
+  // real format from the magic bytes before writing anything to disk.
+  const claimedExt = matches[1].toLowerCase();
+  if (claimedExt === 'svg+xml' || claimedExt === 'svg') {
+    return res.status(400).json({ error: "SVG icons are not allowed. Upload a JPEG, PNG, WebP or GIF image." });
+  }
+  const buf = Buffer.from(matches[2].replace(/\s+/g, ''), 'base64');
+  const { valid, ext: realExt } = validateImageMagicBytes(buf);
+  if (!valid) {
+    return res.status(400).json({ error: "Invalid image format. Only authentic JPEG, PNG, WebP, and GIF images are permitted." });
+  }
+  const ext = realExt;
   const safeBase = (filename || 'service-icon')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
@@ -4918,7 +5058,6 @@ app.post('/api/admin/upload-icon', checkAdminAuth, (req, res) => {
   const outFilename = `icon-${safeBase}-${Date.now().toString(36)}.${ext}`;
   const outPath = path.join(UPLOADS_DIR, outFilename);
 
-  const buf = Buffer.from(matches[2].replace(/\s+/g, ''), 'base64');
   fs.writeFileSync(outPath, buf);
 
   const finalUrl = `/uploads/${outFilename}`;
@@ -5766,15 +5905,24 @@ app.delete('/api/admin/bookings/:id', checkAdminAuth, async (req, res) => {
     (!(b as any).trackingId || (b as any).trackingId.trim().toLowerCase() !== targetIdLower)
   );
 
+  // The old code only touched Firestore when the booking was found in the
+  // in-memory copy — a Firestore-only booking returned success:true without
+  // deleting anything and resurrected on the next load. Always attempt the
+  // Firestore delete; a Firestore delete of a missing doc is a no-op.
+  const targetDeleteId = removedItem?.id || decodedId || rawId;
+  let firestoreDeleted = true;
+  if (targetDeleteId) {
+    firestoreDeleted = await deleteBookingFromFirestore(targetDeleteId);
+  }
   if (removedItem || db.bookings.length !== beforeLen) {
     saveDb();
-    const targetDeleteId = removedItem?.id || decodedId || rawId;
-    if (targetDeleteId) await deleteBookingFromFirestore(targetDeleteId);
+  }
+  if (!firestoreDeleted) {
+    return res.status(500).json({ error: "Booking could not be deleted from the database. It is still stored there and may reappear." });
   }
 
-  // Idempotent success response ensures that deletion proceeds cleanly on frontend & Firestore
-  res.json({ 
-    success: true, 
+  res.json({
+    success: true,
     message: removedItem ? `Booking ${removedItem.id} deleted successfully.` : `Booking removed.`,
     deletedId: removedItem?.id || decodedId
   });
@@ -5827,6 +5975,22 @@ app.put('/api/admin/customers/:id', checkAdminAuth, async (req, res) => {
 
 app.delete('/api/admin/customers/:id', checkAdminAuth, async (req, res) => {
   const { id } = req.params;
+  const existsInMemory = (db.customers || []).some((c: any) => c.id === id);
+  if (!existsInMemory) {
+    // Not in the server copy — check Firestore before claiming anything.
+    // The old code returned success:true for an id that existed nowhere.
+    const fsDb = getFirestoreInstance();
+    let existsInFirestore = false;
+    if (fsDb) {
+      try {
+        const snap = await fsDb.collection('customers').doc(String(id)).get();
+        existsInFirestore = snap.exists;
+      } catch { existsInFirestore = false; }
+    }
+    if (!existsInFirestore) {
+      return res.status(404).json({ error: "Customer not found" });
+    }
+  }
   db.customers = db.customers.filter((c: any) => c.id !== id);
   saveDb();
   await deleteCustomerFromFirestore(id);
@@ -5844,7 +6008,11 @@ app.post('/api/admin/faqs', checkAdminAuth, async (req, res) => {
     id: `faq-${Date.now()}`,
     question: String(question).trim(),
     answer: String(answer).trim(),
-    category: category || "General"
+    category: category || "General",
+    // The old code never set a status, so a new FAQ had no status at all and
+    // the public filters (which exclude 'unpublished'/'inactive') behaved
+    // inconsistently for it.
+    status: normalizeServiceStatus((req.body as any).status || 'active')
   };
 
   db.faqs.push(newFaq);
@@ -5893,7 +6061,7 @@ app.put('/api/admin/faqs', checkAdminAuth, async (req, res) => {
 
 // ----------------- CASE STUDIES CRUD -----------------
 app.post('/api/admin/case-studies', checkAdminAuth, async (req, res) => {
-  const { title, customerType, problem, diagnosis, solution, result, deviceInfo } = req.body;
+  const { title, customerType, problem, diagnosis, solution, result, deviceInfo, device, category } = req.body;
   if (!problem || !solution) {
     return res.status(400).json({ error: "Problem and solution are required" });
   }
@@ -5901,12 +6069,17 @@ app.post('/api/admin/case-studies', checkAdminAuth, async (req, res) => {
     id: `case-${Date.now()}`,
     title: title || "On-Site Repair Case",
     customerType: customerType || "Home User",
+    // The old code dropped `category` and `device` (it read `deviceInfo`
+    // only), so a new case study lost its category filter value.
+    category: category || "General",
+    device: device || deviceInfo || "Laptop",
     date: new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' }),
     problem,
     diagnosis: diagnosis || "",
     solution,
     result: result || "",
-    deviceInfo: deviceInfo || "Laptop"
+    deviceInfo: deviceInfo || device || "Laptop",
+    status: normalizeServiceStatus((req.body as any).status || 'active')
   };
   db.caseStudies.unshift(newCase);
   db.activityLogs.unshift({
@@ -6009,7 +6182,7 @@ app.post('/api/admin/media/upload', uploadRateLimiter, checkAdminAuth, (req, res
 });
 
 // Dedicated Profile Photo upload endpoint
-app.post('/api/admin/profile-photo', uploadRateLimiter, checkAdminAuth, (req, res) => {
+app.post('/api/admin/profile-photo', uploadRateLimiter, checkAdminAuth, async (req, res) => {
   const { dataUrl, filename } = req.body;
   if (!dataUrl) {
     return res.status(400).json({ error: "No profile photo data provided" });
@@ -6063,6 +6236,9 @@ app.post('/api/admin/profile-photo', uploadRateLimiter, checkAdminAuth, (req, re
     });
 
     saveDb();
+    // The old code only saveDb()'d (ephemeral /tmp on Vercel), so the new
+    // portrait was lost on the next cold start and the old photo came back.
+    await saveSettingsToFirestore(db.settings);
     res.json({ success: true, photoUrl: finalUrl, settings: db.settings });
   } catch (err: any) {
     console.error("Profile photo upload error:", err);
@@ -6227,10 +6403,16 @@ app.put('/api/admin/categories', checkAdminAuth, (req, res) => {
   res.status(400).json({ error: "Invalid categories format" });
 });
 
-app.put('/api/admin/areas', checkAdminAuth, (req, res) => {
+app.put('/api/admin/areas', checkAdminAuth, async (req, res) => {
   const { serviceAreas } = req.body;
   if (Array.isArray(serviceAreas)) {
     db.serviceAreas = serviceAreas;
+    // The old code only set the in-memory list (+ ephemeral saveDb), so the
+    // edited areas were lost on the next cold start and the public site kept
+    // showing the seed list. Persist via settings/site_config, which the
+    // startup overlay reads back (see S14 above).
+    db.settings.serviceAreas = serviceAreas;
+    await saveSettingsToFirestore(db.settings);
     db.activityLogs.unshift({
       id: `log-${Date.now()}`,
       action: "Service Areas Updated",

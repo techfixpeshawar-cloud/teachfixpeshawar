@@ -4,7 +4,12 @@ import { getFirestore } from "firebase-admin/firestore";
 import * as nodemailer from "nodemailer";
 
 // Lazy initialize Firebase Admin
-const DATABASE_ID = process.env.FIRESTORE_DATABASE_ID || "ai-studio-peshawaronsitete-70e75457-6a23-4284-84ee-9bd0ef9c4555";
+// Accepts FIREBASE_DATABASE_ID too: the server uses FIREBASE_DATABASE_ID /
+// VITE_FIREBASE_DATABASE_ID, and this file previously only read
+// FIRESTORE_DATABASE_ID, so a deploy that sets only the server-side name
+// would silently fall back to the hardcoded id below (correct today, but
+// the two names must stay equivalent).
+const DATABASE_ID = process.env.FIREBASE_DATABASE_ID || process.env.FIRESTORE_DATABASE_ID || "ai-studio-peshawaronsitete-70e75457-6a23-4284-84ee-9bd0ef9c4555";
 const app = getApps().length ? getApps()[0] : initializeApp();
 const adminDb = DATABASE_ID && DATABASE_ID !== "(default)"
   ? getFirestore(app, DATABASE_ID)

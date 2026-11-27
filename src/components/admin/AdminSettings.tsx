@@ -934,8 +934,7 @@ export function AdminSettings({ onRefresh, settings }: AdminSettingsProps) {
           </div>
         </div>
 
-        <div className="flex items-center justify-between pt-2">
-          <span className="text-[11px] text-[#a89a8c]">Default password: safi2025</span>
+        <div className="flex items-center justify-end pt-2">
           <button
             type="submit"
             className="skeuo-btn-primary flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold text-white transition-all shadow-lg cursor-pointer"

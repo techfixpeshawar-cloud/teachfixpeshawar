@@ -6,6 +6,15 @@
     scroll-behavior: smooth;
     background-color: #110b07;
     color: #fdfaf4;
+    /* Clip horizontal overflow at the root: floating cards in the Hero
+       stick out past the viewport edges on phones and created a sideways
+       scroll / cut-off layout. `clip` (not `hidden`) keeps position:sticky
+       working. */
+    overflow-x: clip;
+  }
+
+  body {
+    overflow-x: clip;
   }
   
   code, pre, .font-mono {

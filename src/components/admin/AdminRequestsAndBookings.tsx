@@ -173,6 +173,13 @@ export function AdminRequestsAndBookings({
   // Handle Action 1: Confirm Appointment
   const handleConfirmAppointment = async () => {
     if (!selectedBooking || actionProcessing) return;
+    // Never re-confirm an already confirmed/completed/cancelled booking.
+    const s = (selectedBooking.status || '').toUpperCase();
+    if (s === 'CONFIRMED' || s === 'COMPLETED' || s === 'CANCELLED') {
+      setActionNotice({ type: 'error', message: 'This appointment is already ' + s.toLowerCase() + ' — no need to confirm it again.' });
+      setIsConfirmOpen(false);
+      return;
+    }
     setActionProcessing(true);
     setActionNotice(null);
 
@@ -617,6 +624,13 @@ export function AdminRequestsAndBookings({
                   <div className="mt-2.5 pt-2.5 border-t border-slate-800/80 flex items-center justify-between gap-2 text-[11px] text-slate-500 font-mono">
                     <span>{formatPKTDateTime(item.createdAt)}</span>
                     <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
+                      {/* Confirm only makes sense for bookings that are not
+                          confirmed yet. The old code showed it on every row,
+                          including already-CONFIRMED ones (Dr. Tariq Khan
+                          live), inviting a duplicate confirmation. */}
+                      {item.status !== 'CONFIRMED' && item.status !== 'confirmed' &&
+                       item.status !== 'COMPLETED' && item.status !== 'completed' &&
+                       item.status !== 'CANCELLED' && item.status !== 'cancelled' && (
                       <button
                         type="button"
                         onClick={() => {
@@ -630,6 +644,7 @@ export function AdminRequestsAndBookings({
                         <CheckCircle2 className="h-3 w-3" />
                         <span>Confirm</span>
                       </button>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -868,7 +883,11 @@ export function AdminRequestsAndBookings({
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {/* Button 1: Confirm Appointment */}
+                  {/* Button 1: Confirm Appointment — hidden once the booking
+                      is already CONFIRMED / COMPLETED / CANCELLED. */}
+                  {selectedBooking.status !== 'CONFIRMED' && selectedBooking.status !== 'confirmed' &&
+                   selectedBooking.status !== 'COMPLETED' && selectedBooking.status !== 'completed' &&
+                   selectedBooking.status !== 'CANCELLED' && selectedBooking.status !== 'cancelled' && (
                   <button
                     type="button"
                     onClick={() => {
@@ -878,14 +897,13 @@ export function AdminRequestsAndBookings({
                     className={`flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs transition-all cursor-pointer shadow-sm ${
                       isConfirmOpen
                         ? 'bg-emerald-600 text-white shadow-emerald-600/30 ring-2 ring-emerald-400'
-                        : selectedBooking.status === 'CONFIRMED'
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30'
                         : 'bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 border border-emerald-500/40'
                     }`}
                   >
                     <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
                     <span>Confirm Appointment</span>
                   </button>
+                  )}
 
                   {/* Button 2: Contact / Technician Note */}
                   <button

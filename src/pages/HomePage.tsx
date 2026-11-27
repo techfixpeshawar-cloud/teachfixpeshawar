@@ -29,7 +29,7 @@ import {
   Sparkles,
   Cpu
 } from 'lucide-react';
-import { SiteSettings, ServiceItem, ProblemCategory, FAQItem } from '../types';
+import { SiteSettings, ServiceItem, ProblemCategory, FAQItem, WebsiteContent } from '../types';
 import { getWhatsAppLink } from '../utils/whatsapp';
 import { fallbackFaqs, fallbackServiceAreas } from '../utils/fallbackData';
 
@@ -39,6 +39,8 @@ interface HomePageProps {
   problemCategories: ProblemCategory[];
   faqs?: FAQItem[];
   serviceAreas?: string[];
+  websiteContent?: WebsiteContent;
+  servicesLoaded?: boolean;
   onNavigate: (page: string, params?: any) => void;
 }
 
@@ -48,6 +50,8 @@ export function HomePage({
   problemCategories, 
   faqs = fallbackFaqs,
   serviceAreas = fallbackServiceAreas,
+  websiteContent,
+  servicesLoaded = true,
   onNavigate 
 }: HomePageProps) {
   const whatsappUrl = getWhatsAppLink(
@@ -144,6 +148,7 @@ export function HomePage({
       {/* 1. HERO SECTION */}
       <Hero
         settings={settings}
+        websiteContent={websiteContent}
         onOpenBooking={() => onNavigate('contact')}
       />
 
@@ -217,8 +222,10 @@ export function HomePage({
       {/* 4. CORE SERVICES LIST */}
       <ServicesList
         services={services}
+        loading={!servicesLoaded}
         onBookService={(serviceName) => onNavigate('contact', { service: serviceName })}
-        onViewDeepDive={(_key) => onNavigate('services')}
+        onViewDeepDive={(key) => onNavigate('services', { service: key })}
+        onViewAllServices={() => onNavigate('services')}
       />
 
       {/* 5. ON-SITE ADVANTAGE (Local Shop vs On-Site Way) */}

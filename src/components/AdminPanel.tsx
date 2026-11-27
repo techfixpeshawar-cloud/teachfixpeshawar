@@ -164,7 +164,6 @@ export function AdminPanel({
 
   // 2. AUTHENTICATED STATE: FULL DARK SKEUOMORPHIC CMS EXPERIENCE
   const pendingRequestsCount = adminBookings.filter(b => b.status === 'NEW' || b.status === 'pending').length;
-  const confirmedCount = adminBookings.filter(b => b.status === 'CONFIRMED' || b.status === 'confirmed').length;
   const pendingProblemLeadsCount = adminProblemLeads.filter(l => l.status === 'NEW').length;
   const unpublishedCount = (adminServices || []).filter(s => s.status === 'inactive' || (s as any).status === 'unpublished' || s.status === 'UNPUBLISHED').length +
     (adminFaqs || []).filter(f => f.status === 'inactive' || f.status === 'unpublished' || f.status === 'UNPUBLISHED').length +
@@ -417,11 +416,16 @@ export function AdminPanel({
               <Inbox className="h-4 w-4" />
               <span>Service Requests</span>
             </div>
-            {pendingRequestsCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded text-[10px] skeuo-badge text-blue-300 font-mono font-bold">
-                {pendingRequestsCount}
+            <span className="flex items-center gap-1.5">
+              <span className="text-[10px] text-slate-500 font-mono">
+                {adminBookings.length}
               </span>
-            )}
+              {pendingRequestsCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded text-[10px] skeuo-badge text-blue-300 font-mono font-bold">
+                  {pendingRequestsCount} NEW
+                </span>
+              )}
+            </span>
           </button>
 
           <button
@@ -436,11 +440,16 @@ export function AdminPanel({
               <CalendarCheck className="h-4 w-4" />
               <span>Bookings</span>
             </div>
-            {confirmedCount > 0 && (
-              <span className="px-1.5 py-0.5 rounded text-[10px] skeuo-badge text-purple-300 font-mono font-bold">
-                {confirmedCount}
+            <span className="flex items-center gap-1.5">
+              <span className="text-[10px] text-slate-500 font-mono">
+                {adminBookings.length}
               </span>
-            )}
+              {pendingRequestsCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded text-[10px] skeuo-badge text-blue-300 font-mono font-bold">
+                  {pendingRequestsCount} NEW
+                </span>
+              )}
+            </span>
           </button>
 
           <button
@@ -455,15 +464,16 @@ export function AdminPanel({
               <Mail className="h-4 w-4 text-emerald-400" />
               <span>Lead Inquiries</span>
             </div>
-            {adminInquiries.filter(i => i.status === 'NEW').length > 0 ? (
-              <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono font-bold">
-                {adminInquiries.filter(i => i.status === 'NEW').length}
-              </span>
-            ) : (
+            <span className="flex items-center gap-1.5">
               <span className="text-[10px] text-slate-500 font-mono">
                 {adminInquiries.length}
               </span>
-            )}
+              {adminInquiries.filter(i => i.status === 'NEW').length > 0 && (
+                <span className="px-1.5 py-0.5 rounded text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-mono font-bold">
+                  {adminInquiries.filter(i => i.status === 'NEW').length} NEW
+                </span>
+              )}
+            </span>
           </button>
 
           <button
@@ -478,15 +488,16 @@ export function AdminPanel({
               <Inbox className="h-4 w-4 text-cyan-400" />
               <span>Problem Leads CRM</span>
             </div>
-            {pendingProblemLeadsCount > 0 ? (
-              <span className="px-1.5 py-0.5 rounded text-[10px] bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-mono font-bold">
-                {pendingProblemLeadsCount}
-              </span>
-            ) : (
+            <span className="flex items-center gap-1.5">
               <span className="text-[10px] text-slate-500 font-mono">
                 {adminProblemLeads.length}
               </span>
-            )}
+              {pendingProblemLeadsCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded text-[10px] bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-mono font-bold">
+                  {pendingProblemLeadsCount} NEW
+                </span>
+              )}
+            </span>
           </button>
 
           <button
@@ -704,6 +715,7 @@ export function AdminPanel({
               <AdminDashboard
                 bookings={adminBookings}
                 activityLogs={adminLogs}
+                loading={isLoadingData}
                 onNavigateTab={handleTabChange}
                 onOpenNewBookingModal={() => handleTabChange('requests')}
               />
