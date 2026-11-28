@@ -151,7 +151,7 @@ export function HomePage({
       <Hero
         settings={settings}
         websiteContent={websiteContent}
-        onOpenBooking={() => onNavigate('contact')}
+        onOpenBooking={() => onNavigate('contact', { scrollToForm: true })}
       />
 
       {/* 2. PROBLEM SELECTOR ("WHAT IS WRONG WITH YOUR COMPUTER?") */}
@@ -232,13 +232,13 @@ export function HomePage({
 
       {/* 5. ON-SITE ADVANTAGE (Local Shop vs On-Site Way) */}
       <OnSiteAdvantage
-        onOpenBooking={() => onNavigate('contact')}
+        onOpenBooking={() => onNavigate('contact', { scrollToForm: true })}
       />
 
       {/* 6. 4-STEP ON-SITE PROTOCOL (Workflow) */}
       <WorkflowSteps
         settings={settings}
-        onOpenBooking={() => onNavigate('contact')}
+        onOpenBooking={() => onNavigate('contact', { scrollToForm: true })}
       />
 
       {/* 7. DEEP DIVE: WINDOWS INSTALLATION & SETUP */}
@@ -279,7 +279,7 @@ export function HomePage({
       {/* 13. MEET SAFIULLAH (Technician Trust & Verification) */}
       <TechnicianTrust
         settings={settings}
-        onOpenBooking={() => onNavigate('contact')}
+        onOpenBooking={() => onNavigate('contact', { scrollToForm: true })}
       />
 
       {/* 14. FREQUENTLY ASKED QUESTIONS */}
@@ -314,7 +314,7 @@ export function HomePage({
       <ContactSection
         settings={settings}
         serviceAreas={serviceAreas}
-        onOpenBooking={() => onNavigate('contact')}
+        onOpenBooking={() => onNavigate('contact', { scrollToForm: true })}
       />
     </div>
   );

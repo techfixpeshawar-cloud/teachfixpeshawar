@@ -5,7 +5,7 @@ import { Breadcrumb } from './Breadcrumb';
 interface PageUnpublishedNoticeProps {
   pageTitle: string;
   pageKey: string;
-  onNavigate: (page: string) => void;
+  onNavigate: (page: string, params?: any) => void;
 }
 
 export function PageUnpublishedNotice({ pageTitle, pageKey, onNavigate }: PageUnpublishedNoticeProps) {
@@ -48,7 +48,7 @@ export function PageUnpublishedNotice({ pageTitle, pageKey, onNavigate }: PageUn
             </button>
 
             <button
-              onClick={() => onNavigate('contact')}
+              onClick={() => onNavigate('contact', { scrollToForm: true })}
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs sm:text-sm font-semibold shadow-lg shadow-blue-600/25 transition-colors"
             >
               <PhoneCall className="h-4 w-4" />

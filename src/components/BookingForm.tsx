@@ -399,12 +399,12 @@ export function BookingForm({
                 </div>
 
                 <div>
-                  <div className="flex items-center justify-between mb-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-x-2 mb-1.5">
                     <label className="block text-xs font-semibold text-slate-300 font-mono flex items-center gap-1">
                       <Mail className="h-3 w-3 text-blue-400" />
                       Email Address <span className="text-rose-400 font-bold">*</span> <span className="text-slate-500 font-normal">(For instant confirmation)</span>
                     </label>
-                    <span className="text-[10px] text-blue-400 font-mono">Auto confirmation email</span>
+                    <span className="text-[10px] text-blue-400 font-mono shrink-0">Auto confirmation email</span>
                   </div>
                   <input
                     type="email"
@@ -510,7 +510,7 @@ export function BookingForm({
                     type="text"
                     value={computerBrandModel}
                     onChange={(e) => setComputerBrandModel(e.target.value)}
-                    placeholder="e.g. Dell Latitude 5490, HP Pavilion, Custom Tower"
+                    placeholder="e.g. Dell Latitude 5490, HP Pavilion"
                     className="w-full rounded-xl skeuo-input px-4 py-2.5 text-sm text-white placeholder-slate-500"
                   />
                 </div>

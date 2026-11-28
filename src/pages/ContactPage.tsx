@@ -33,6 +33,9 @@ interface ContactPageProps {
   servicesLoaded?: boolean;
   initialService?: string;
   initialProblem?: string;
+  // True when the user arrived via a Book button: land on the form.
+  scrollToFormOnMount?: boolean;
+  onScrolledToForm?: () => void;
   onNavigate: (page: string, params?: any) => void;
 }
 
@@ -44,6 +47,8 @@ export function ContactPage({
   servicesLoaded = true,
   initialService = '',
   initialProblem = '',
+  scrollToFormOnMount = false,
+  onScrolledToForm,
   onNavigate
 }: ContactPageProps) {
   const [inquiryModalOpen, setInquiryModalOpen] = useState(false);
@@ -51,15 +56,19 @@ export function ContactPage({
   // the booking form, not at the top of the page. The old code scrolled to
   // top on navigation, so /contact often landed at the footer and the form
   // never pre-selected visibly. Scroll to the form anchor once on mount
-  // when a service/problem was requested.
+  // when a service/problem was requested — or whenever a Book button asked
+  // for it (scrollToFormOnMount). The effect also runs when the flag flips
+  // while already on /contact, so tapping Book twice still lands on the
+  // form; the flag is cleared right after the scroll.
   useEffect(() => {
-    if (initialService || initialProblem) {
+    if (initialService || initialProblem || scrollToFormOnMount) {
       const t = window.setTimeout(() => {
         document.getElementById('booking-form-anchor')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (scrollToFormOnMount) onScrolledToForm?.();
       }, 150);
       return () => window.clearTimeout(t);
     }
-  }, [initialService, initialProblem]);
+  }, [initialService, initialProblem, scrollToFormOnMount]);
   // Booking Tracker State
   const [trackId, setTrackId] = useState('');
   const [trackResult, setTrackResult] = useState<any>(null);

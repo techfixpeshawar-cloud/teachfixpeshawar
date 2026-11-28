@@ -139,7 +139,7 @@ export function WhyOnSitePage({ settings, pageSections, onNavigate }: WhyOnSiteP
       <OnSiteAdvantage
         customShopSteps={pageMeta?.shopSteps}
         customOurSteps={pageMeta?.ourSteps}
-        onOpenBooking={() => onNavigate('contact')}
+        onOpenBooking={() => onNavigate('contact', { scrollToForm: true })}
       />
 
       {/* Core Privacy & Security Deep Dive */}
@@ -203,7 +203,7 @@ export function WhyOnSitePage({ settings, pageSections, onNavigate }: WhyOnSiteP
               </p>
             </div>
             <button
-              onClick={() => onNavigate('contact')}
+              onClick={() => onNavigate('contact', { scrollToForm: true })}
               className="shrink-0 rounded-xl bg-blue-600 px-5 py-3 text-xs sm:text-sm font-bold text-white hover:bg-blue-500 transition-colors shadow-lg shadow-blue-600/20 cursor-pointer"
             >
               Schedule an On-Site Visit

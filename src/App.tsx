@@ -61,11 +61,14 @@ function getActivePage(pathname: string): string {
 // ─── Layout wrapper — reads from DataContext, passes props to legacy components ──
 
 function AppShell({ children }: { children: React.ReactNode }) {
-  const { settings, services, serviceAreas, navigate, setSelectedServiceForBooking } = useData();
+  const { settings, services, serviceAreas, navigate, setSelectedServiceForBooking, setScrollToBookingForm } = useData();
   const { pathname } = useLocation();
   const activePage = getActivePage(pathname);
 
   const handleOpenBooking = (serviceName?: string) => {
+    // Every Book button must land on the booking form itself, not at the
+    // top of the contact page (live bug, 2026-11-28).
+    setScrollToBookingForm(true);
     if (serviceName) setSelectedServiceForBooking(serviceName);
     navigate('contact');
   };
@@ -165,7 +168,7 @@ function FAQPageWrapper() {
 }
 
 function ContactPageWrapper() {
-  const { settings, activeServices, serviceAreas, servicesLoaded, navigate, selectedServiceForBooking, selectedProblemForBooking } = useData();
+  const { settings, activeServices, serviceAreas, servicesLoaded, navigate, selectedServiceForBooking, selectedProblemForBooking, scrollToBookingForm, setScrollToBookingForm } = useData();
   const { search } = useLocation();
   // Read ?service= / ?problem= from the URL as well as from context state:
   // a direct link, refresh or bookmarked /contact?service=blue-screen has
@@ -183,6 +186,8 @@ function ContactPageWrapper() {
       onNavigate={navigate}
       initialService={urlService || selectedServiceForBooking}
       initialProblem={urlProblem || selectedProblemForBooking}
+      scrollToFormOnMount={scrollToBookingForm}
+      onScrolledToForm={() => setScrollToBookingForm(false)}
     />
   );
 }

@@ -153,7 +153,7 @@ export function AboutPage({ settings, pageSections, onNavigate }: AboutPageProps
       {/* Main Technician Trust Component (Portrait, Bio, Experience, Verification Badges) */}
       <TechnicianTrust
         settings={settings}
-        onOpenBooking={() => onNavigate('contact')}
+        onOpenBooking={() => onNavigate('contact', { scrollToForm: true })}
       />
 
       {/* Academic Background & Origin Story Section */}
@@ -307,7 +307,7 @@ export function AboutPage({ settings, pageSections, onNavigate }: AboutPageProps
                 <span>Message Safiullah</span>
               </a>
               <button
-                onClick={() => onNavigate('contact')}
+                onClick={() => onNavigate('contact', { scrollToForm: true })}
                 className="inline-flex items-center gap-2 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-blue-500 transition-colors cursor-pointer"
               >
                 <Calendar className="h-4 w-4" />

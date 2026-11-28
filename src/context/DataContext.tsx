@@ -139,9 +139,13 @@ export interface DataContextType {
   selectedProblemForBooking: string;
   setSelectedServiceForBooking: (service: string) => void;
   setSelectedProblemForBooking: (problem: string) => void;
+  // Set when a Book button is tapped: the contact page must land on the
+  // booking form, not at the top of the page (live bug, 2026-11-28).
+  scrollToBookingForm: boolean;
+  setScrollToBookingForm: (v: boolean) => void;
 
   // Navigation helper
-  navigate: (page: string, params?: { service?: string; problem?: string }) => void;
+  navigate: (page: string, params?: { service?: string; problem?: string; scrollToForm?: boolean }) => void;
 
   // Manual refresh
   loadData: () => Promise<void>;
@@ -192,6 +196,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const [selectedServiceForBooking, setSelectedServiceForBooking] = useState('');
   const [selectedProblemForBooking, setSelectedProblemForBooking] = useState('');
+  const [scrollToBookingForm, setScrollToBookingForm] = useState(false);
 
   // ── Load data from API / Firestore ─────────────────────────────────────────
 
@@ -387,9 +392,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // ── Navigation helper ───────────────────────────────────────────────────────
 
   const navigate = useCallback(
-    (page: string, params?: { service?: string; problem?: string }) => {
+    (page: string, params?: { service?: string; problem?: string; scrollToForm?: boolean }) => {
       if (params?.service) setSelectedServiceForBooking(params.service);
       if (params?.problem) setSelectedProblemForBooking(params.problem);
+      // scrollToForm is an in-memory signal only — it never goes in the URL.
+      if (params?.scrollToForm) setScrollToBookingForm(true);
 
       const pageMap: Record<string, string> = {
         home: '/',
@@ -464,6 +471,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         selectedProblemForBooking,
         setSelectedServiceForBooking,
         setSelectedProblemForBooking,
+        scrollToBookingForm,
+        setScrollToBookingForm,
         navigate,
         loadData,
       }}

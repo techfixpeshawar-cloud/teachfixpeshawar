@@ -78,7 +78,7 @@ export function PageConnector({ currentPageTitle, links, onNavigate, whatsappNum
               <span>Ask on WhatsApp</span>
             </a>
             <button
-              onClick={() => onNavigate('contact')}
+              onClick={() => onNavigate('contact', { scrollToForm: true })}
               className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-500 transition-colors cursor-pointer shadow-md shadow-blue-600/20"
             >
               <Calendar className="h-3.5 w-3.5" />

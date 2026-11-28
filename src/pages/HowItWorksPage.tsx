@@ -134,7 +134,7 @@ export function HowItWorksPage({ settings, caseStudies, pageSections, onNavigate
       <WorkflowSteps
         settings={settings}
         customSteps={pageMeta?.steps}
-        onOpenBooking={() => onNavigate('contact')}
+        onOpenBooking={() => onNavigate('contact', { scrollToForm: true })}
       />
 
       {/* On-Site Diagnostic Toolkit Section */}

@@ -290,7 +290,7 @@ export function TrackRequestPage({ settings, onNavigate }: TrackRequestPageProps
               <div className="text-[11px] text-slate-500 font-mono">
                 Need to book a new appointment?{' '}
                 <button
-                  onClick={() => onNavigate('contact')}
+                  onClick={() => onNavigate('contact', { scrollToForm: true })}
                   className="text-blue-400 hover:text-blue-300 underline cursor-pointer"
                 >
                   Submit a Service Request
