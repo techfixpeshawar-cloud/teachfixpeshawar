@@ -99,7 +99,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
 // ─── Individual page wrappers — each pulls what it needs from DataContext ─────
 
 function HomePageWrapper() {
-  const { settings, activeServices, problemCategories, faqs, websiteContent, servicesLoaded, navigate } = useData();
+  const { settings, activeServices, problemCategories, faqs, websiteContent, servicesLoaded, faqsLoaded, navigate } = useData();
   return (
     <HomePage
       settings={settings}
@@ -108,6 +108,7 @@ function HomePageWrapper() {
       faqs={faqs}
       websiteContent={websiteContent}
       servicesLoaded={servicesLoaded}
+      faqsLoaded={faqsLoaded}
       onNavigate={navigate}
     />
   );
@@ -159,12 +160,12 @@ function ProblemsSolutionsPageWrapper() {
 }
 
 function FAQPageWrapper() {
-  const { faqs, settings, pageSections, navigate } = useData();
-  return <FAQPage faqs={faqs} settings={settings} pageSections={pageSections} onNavigate={navigate} />;
+  const { faqs, settings, pageSections, faqsLoaded, navigate } = useData();
+  return <FAQPage faqs={faqs} settings={settings} pageSections={pageSections} faqsLoaded={faqsLoaded} onNavigate={navigate} />;
 }
 
 function ContactPageWrapper() {
-  const { settings, activeServices, serviceAreas, navigate, selectedServiceForBooking, selectedProblemForBooking } = useData();
+  const { settings, activeServices, serviceAreas, servicesLoaded, navigate, selectedServiceForBooking, selectedProblemForBooking } = useData();
   const { search } = useLocation();
   // Read ?service= / ?problem= from the URL as well as from context state:
   // a direct link, refresh or bookmarked /contact?service=blue-screen has
@@ -178,6 +179,7 @@ function ContactPageWrapper() {
       settings={settings}
       services={activeServices}
       serviceAreas={serviceAreas}
+      servicesLoaded={servicesLoaded}
       onNavigate={navigate}
       initialService={urlService || selectedServiceForBooking}
       initialProblem={urlProblem || selectedProblemForBooking}

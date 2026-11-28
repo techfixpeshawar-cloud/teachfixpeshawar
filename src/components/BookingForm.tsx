@@ -26,6 +26,10 @@ interface BookingFormProps {
   whatsappNumber: string;
   initialService?: string;
   initialProblem?: string;
+  // True once the Firestore services listener has fired at least once.
+  // Before that, `services` is [] meaning "not loaded yet", not "no
+  // services" — the form must not offer a wrong pre-selected service.
+  servicesLoaded?: boolean;
   onSuccessSubmitted?: (booking: ServiceRequest) => void;
 }
 
@@ -35,6 +39,7 @@ export function BookingForm({
   whatsappNumber,
   initialService,
   initialProblem,
+  servicesLoaded = true,
   onSuccessSubmitted
 }: BookingFormProps) {
   // Only complete services can be booked — this stops a blank "()" option
@@ -65,6 +70,28 @@ export function BookingForm({
       (s) => s.key?.toLowerCase() === v || s.title?.toLowerCase() === v
     );
     if (byKeyOrTitle) return byKeyOrTitle.title;
+    // Key aliases — live Firestore docs don't all carry the seed `key`:
+    // the bulk doc is titled 'Bulk Windows Setup for Labs & Offices' with
+    // no 'bulk-windows' key, so the symptom chip 'bulk-windows' matched
+    // nothing and fell back to the first service (live bug, 2026-11-28).
+    // Match the service family by title instead.
+    if (v === 'bulk-windows') {
+      const bulk = bookableServices.find((s) => s.title?.toLowerCase().includes('bulk windows'));
+      if (bulk) return bulk.title;
+    }
+    if (v === 'account-access') {
+      const acc = bookableServices.find((s) => s.title?.toLowerCase().includes('account access'));
+      if (acc) return acc.title;
+      // No Account Access service exists in live Firestore (the seed defines
+      // 'Authorized Windows Account Access Help' From Rs. 1,500 in
+      // data/database.json, but it is not one of the 8 live services, and no
+      // price may be invented here). Route to General Troubleshooting so the
+      // booking lands on a real, intentional option instead of the first
+      // service — the filled problem text still tells the technician exactly
+      // what the customer needs. If that service is ever added in admin,
+      // the title match above will pick it up automatically.
+      return 'General Troubleshooting / Not Sure';
+    }
     if (v === 'multiple pcs bulk deployment' || v === 'general troubleshooting / not sure') return value;
     return '';
   };
@@ -95,8 +122,16 @@ export function BookingForm({
   // The applied-once ref stops a later list refresh from clobbering a
   // service the user picked themselves after the page loaded.
   const appliedInitialServiceRef = React.useRef<string | null>(null);
+  // True once the customer has deliberately chosen a service in the
+  // dropdown (including the two hardcoded fallback options). The old
+  // fallback correction exempted those two options unconditionally, so the
+  // "Multiple PCs Bulk Deployment" the browser showed while the list was
+  // still loading survived as the selected service after load (live bug,
+  // 2026-11-28). With this ref the correction only skips a real, deliberate
+  // customer choice.
+  const userPickedServiceRef = React.useRef(false);
   useEffect(() => {
-    if (bookableServices.length === 0) return;
+    if (!servicesLoaded || bookableServices.length === 0) return;
     if (initialService && appliedInitialServiceRef.current !== initialService) {
       const resolved = resolveServiceTitle(initialService);
       if (resolved) {
@@ -107,13 +142,12 @@ export function BookingForm({
     }
     if (
       !bookableServices.some((s) => s.title === serviceRequired) &&
-      serviceRequired !== 'Multiple PCs Bulk Deployment' &&
-      serviceRequired !== 'General Troubleshooting / Not Sure'
+      !userPickedServiceRef.current
     ) {
       setServiceRequired(bookableServices[0].title);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bookableServices, initialService]);
+  }, [bookableServices, initialService, servicesLoaded]);
 
   useEffect(() => {
     if (initialProblem) setProblemDescription(initialProblem);
@@ -142,6 +176,10 @@ export function BookingForm({
     }
     if (!deviceType) {
       setError('Please select your device type (Laptop, Desktop or Other).');
+      return;
+    }
+    if (!servicesLoaded || !serviceRequired) {
+      setError('Services are still loading — please wait a moment, then choose a service.');
       return;
     }
     if (!problemDescription.trim()) {
@@ -484,17 +522,27 @@ export function BookingForm({
                   Service Required <span className="text-rose-400">*</span>
                 </label>
                 <select
-                  value={serviceRequired}
-                  onChange={(e) => setServiceRequired(e.target.value)}
-                  className="w-full rounded-xl skeuo-input px-4 py-2.5 text-sm text-white"
+                  value={servicesLoaded ? serviceRequired : ''}
+                  onChange={(e) => {
+                    userPickedServiceRef.current = true;
+                    setServiceRequired(e.target.value);
+                  }}
+                  disabled={!servicesLoaded}
+                  className="w-full rounded-xl skeuo-input px-4 py-2.5 text-sm text-white disabled:opacity-60"
                 >
-                  {bookableServices.map((s) => (
-                    <option key={s.id} value={s.title} className="bg-slate-900 text-white">
-                      {s.title} ({s.priceStarting})
-                    </option>
-                  ))}
-                  <option value="Multiple PCs Bulk Deployment" className="bg-slate-900 text-white">Multiple PCs Bulk Deployment</option>
-                  <option value="General Troubleshooting / Not Sure" className="bg-slate-900 text-white">General Troubleshooting / Diagnostic</option>
+                  {!servicesLoaded ? (
+                    <option value="" className="bg-slate-900 text-white">Loading services…</option>
+                  ) : (
+                    <>
+                      {bookableServices.map((s) => (
+                        <option key={s.id} value={s.title} className="bg-slate-900 text-white">
+                          {s.title} ({s.priceStarting})
+                        </option>
+                      ))}
+                      <option value="Multiple PCs Bulk Deployment" className="bg-slate-900 text-white">Multiple PCs Bulk Deployment</option>
+                      <option value="General Troubleshooting / Not Sure" className="bg-slate-900 text-white">General Troubleshooting / Diagnostic</option>
+                    </>
+                  )}
                 </select>
               </div>
 

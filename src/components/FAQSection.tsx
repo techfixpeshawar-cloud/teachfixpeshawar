@@ -7,9 +7,13 @@ import { isContentActiveStatus } from '../utils/api';
 interface FAQSectionProps {
   faqs: FAQItem[];
   whatsappNumber: string;
+  // True once live faqs have loaded. Before that the list is still the
+  // 8-item hardcoded fallback — show skeletons, not the wrong 8 questions
+  // that then grow to 11 (live bug, 2026-11-28).
+  loading?: boolean;
 }
 
-export function FAQSection({ faqs, whatsappNumber }: FAQSectionProps) {
+export function FAQSection({ faqs, whatsappNumber, loading = false }: FAQSectionProps) {
   const [openId, setOpenId] = useState<string | null>(faqs[0]?.id || 'faq-1');
   const [searchQuery, setSearchQuery] = useState('');
 
@@ -67,7 +71,17 @@ export function FAQSection({ faqs, whatsappNumber }: FAQSectionProps) {
 
         {/* Accordion List */}
         <div className="space-y-3">
-          {filteredFaqs.length === 0 ? (
+          {loading ? (
+            <>
+              <p className="text-center text-xs font-mono text-slate-500">Loading questions…</p>
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="rounded-2xl skeuo-card p-5 animate-pulse">
+                  <div className="h-4 w-3/4 rounded bg-slate-800" />
+                  <div className="h-3 w-1/2 rounded bg-slate-800/70 mt-3" />
+                </div>
+              ))}
+            </>
+          ) : filteredFaqs.length === 0 ? (
             <div className="rounded-2xl skeuo-card p-8 text-center text-slate-400 text-sm font-mono">
               No matching questions found. Ask us directly on WhatsApp!
             </div>

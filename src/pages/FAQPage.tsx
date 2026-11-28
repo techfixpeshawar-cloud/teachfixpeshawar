@@ -21,10 +21,13 @@ interface FAQPageProps {
   faqs: FAQItem[];
   settings: SiteSettings;
   pageSections?: PageSectionsData;
+  // True once live faqs have loaded; before that the list is the 8-item
+  // hardcoded fallback — show skeletons, not the wrong 8 that grow to 11.
+  faqsLoaded?: boolean;
   onNavigate: (page: string, params?: any) => void;
 }
 
-export function FAQPage({ faqs, settings, pageSections, onNavigate }: FAQPageProps) {
+export function FAQPage({ faqs, settings, pageSections, faqsLoaded = true, onNavigate }: FAQPageProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState('all');
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -221,7 +224,17 @@ export function FAQPage({ faqs, settings, pageSections, onNavigate }: FAQPagePro
 
         {/* Questions Accordion List */}
         <div className="space-y-4 max-w-4xl">
-          {filteredFaqs.length === 0 ? (
+          {!faqsLoaded ? (
+            <>
+              <p className="text-center text-xs font-mono text-slate-500">Loading questions…</p>
+              {[0, 1, 2].map((i) => (
+                <div key={i} className="rounded-2xl border border-slate-800 bg-slate-900/30 p-6 animate-pulse">
+                  <div className="h-4 w-3/4 rounded bg-slate-800" />
+                  <div className="h-3 w-1/2 rounded bg-slate-800/70 mt-3" />
+                </div>
+              ))}
+            </>
+          ) : filteredFaqs.length === 0 ? (
             <div className="rounded-2xl border border-slate-800 bg-slate-900/30 p-8 text-center">
               <p className="text-sm text-slate-400">No questions matched your search query.</p>
               <button

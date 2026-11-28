@@ -123,6 +123,11 @@ export interface DataContextType {
   // "not loaded yet", not "no services" — pages must show a loading state
   // instead of "All Services (0)".
   servicesLoaded: boolean;
+  // True once the first /api/data load has finished. Before that, `faqs`
+  // is still the 8-item hardcoded fallback — pages must show a loading
+  // state instead of the wrong 8 questions that then grow to 11 (live bug,
+  // 2026-11-28).
+  faqsLoaded: boolean;
 
   // Auth
   currentUser: User | null;
@@ -182,6 +187,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [pageSections, setPageSections] = useState<PageSectionsData>(defaultPageSections);
   const [websiteContent, setWebsiteContent] = useState<WebsiteContent>({});
   const [servicesLoaded, setServicesLoaded] = useState(false);
+  const [faqsLoaded, setFaqsLoaded] = useState(false);
   const [loading, setLoading] = useState(false);
 
   const [selectedServiceForBooking, setSelectedServiceForBooking] = useState('');
@@ -239,6 +245,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
       console.warn('[DataContext] loadData error (handled gracefully):', err);
     } finally {
       setSettings((prev) => ({ ...prev, isLoading: false }));
+      // The first data load has finished (live faqs or the fallback on
+      // error) — what the UI shows from here is the real list, not the
+      // pre-load placeholder.
+      setFaqsLoaded(true);
       setLoading(false);
     }
   }, []);
@@ -446,6 +456,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         pageSections,
         websiteContent,
         servicesLoaded,
+        faqsLoaded,
         currentUser,
         isAdmin,
         loading,

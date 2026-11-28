@@ -31,7 +31,8 @@ import {
   toggleSectionItemStatus,
   createFAQ,
   updateFAQ,
-  deleteFAQ
+  deleteFAQ,
+  isContentActiveStatus
 } from '../../utils/api';
 
 interface AdminPageSectionManagerProps {
@@ -188,8 +189,17 @@ export function AdminPageSectionManager({
       if (pageKey === 'faq' && collectionKey === 'faqs') {
         const targetFaq = faqs.find(f => f.id === itemId);
         if (targetFaq) {
-          const newStatus = (targetFaq as any).status === 'unpublished' ? 'published' : 'unpublished';
-          await updateFAQ(itemId, { ...targetFaq, status: newStatus } as any);
+          // ROOT CAUSE (live bug, 2026-11-28): faqs arrive with the canonical
+          // 'active'/'inactive' status (normalized on load in api.ts), but
+          // the old code compared against legacy 'unpublished' — so an
+          // INACTIVE faq computed newStatus='unpublished', which
+          // updateFAQ normalized straight back to 'inactive'. The publish
+          // wrote the same value, the toast claimed success, and the item
+          // stayed UNPUBLISHED after reload. Unpublish worked by accident
+          // ('active' -> 'unpublished' -> 'inactive' is a real change).
+          // Fix: decide from the canonical vocabulary and write it back.
+          const newStatus = isContentActiveStatus((targetFaq as any).status) ? 'inactive' : 'active';
+          await updateFAQ(itemId, { status: newStatus } as any);
         }
       } else {
         await toggleSectionItemStatus(pageKey, collectionKey, itemId);
@@ -203,9 +213,18 @@ export function AdminPageSectionManager({
     }
   };
 
-  // Delete Content Item
+  // Delete Content Item — two-step inline confirm (same pattern as
+  // AdminServices). The old code used window.confirm, which automated /
+  // cloud browsers auto-dismiss: the click did nothing at all — no dialog,
+  // no toast, no delete — exactly the live failure reported 2026-11-28.
+  // An in-app Confirm button works in every browser.
+  const [confirmDelete, setConfirmDelete] = useState<{
+    collectionKey: string;
+    itemId: string;
+    itemTitle: string;
+  } | null>(null);
+
   const handleDeleteItem = async (collectionKey: string, itemId: string, itemTitle: string) => {
-    if (!window.confirm(`Are you sure you want to permanently delete "${itemTitle}"?`)) return;
     setLoading(true);
     try {
       if (pageKey === 'faq' && collectionKey === 'faqs') {
@@ -214,6 +233,7 @@ export function AdminPageSectionManager({
         await deleteSectionItem(pageKey, collectionKey, itemId);
       }
       showToast('success', `Deleted "${itemTitle}" successfully.`);
+      setConfirmDelete(null);
       onRefresh();
     } catch (err: any) {
       showToast('error', err.message || 'Failed to delete item');
@@ -660,15 +680,37 @@ export function AdminPageSectionManager({
                       <Edit3 className="h-3.5 w-3.5" />
                     </button>
 
-                    {/* Delete Button */}
-                    <button
-                      type="button"
-                      onClick={() => handleDeleteItem(collectionKey, item.id, itemTitle)}
-                      className="p-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 text-rose-400 border border-rose-800/40 transition-colors cursor-pointer"
-                      title="Permanently delete item"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
+                    {/* Delete Button — two-step inline confirm (see
+                        handleDeleteItem): first click arms Confirm/Cancel,
+                        second click deletes. No window.confirm. */}
+                    {confirmDelete?.collectionKey === collectionKey && confirmDelete?.itemId === item.id ? (
+                      <div className="flex items-center gap-1 bg-rose-950/80 border border-rose-500/50 p-1 rounded-lg">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteItem(collectionKey, item.id, itemTitle)}
+                          disabled={loading}
+                          className="px-2 py-1 rounded text-[11px] font-bold bg-red-600 hover:bg-red-500 text-white cursor-pointer disabled:opacity-50"
+                        >
+                          Confirm
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDelete(null)}
+                          className="px-2 py-1 rounded text-[11px] bg-slate-800 text-slate-300 hover:text-white cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDelete({ collectionKey, itemId: item.id, itemTitle })}
+                        className="p-1.5 rounded-lg bg-rose-950/40 hover:bg-rose-900/60 text-rose-400 border border-rose-800/40 transition-colors cursor-pointer"
+                        title="Permanently delete item"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

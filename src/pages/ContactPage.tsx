@@ -27,6 +27,10 @@ interface ContactPageProps {
   services: ServiceItem[];
   serviceAreas: string[];
   pageSections?: PageSectionsData;
+  // True once the Firestore services listener has fired; before that the
+  // booking form must show a loading state, not a wrong pre-selected
+  // service (live bug, 2026-11-28).
+  servicesLoaded?: boolean;
   initialService?: string;
   initialProblem?: string;
   onNavigate: (page: string, params?: any) => void;
@@ -37,6 +41,7 @@ export function ContactPage({
   services,
   serviceAreas,
   pageSections,
+  servicesLoaded = true,
   initialService = '',
   initialProblem = '',
   onNavigate
@@ -386,6 +391,7 @@ export function ContactPage({
             services={services}
             serviceAreas={serviceAreas}
             whatsappNumber={settings.whatsappNumber}
+            servicesLoaded={servicesLoaded}
             initialService={initialService}
             initialProblem={initialProblem}
           />

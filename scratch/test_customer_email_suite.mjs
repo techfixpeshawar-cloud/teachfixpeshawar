@@ -116,7 +116,7 @@ let passedTests = 0;
   const bookingNoEmail = {
     id: 'REQ-NO-EMAIL',
     fullName: 'Guest User',
-    phone: '0312 9876543'
+    phone: '0327 5526107'
   };
   const extracted = extractCustomerEmail(bookingNoEmail);
   assert.equal(extracted, '', 'Must be empty string, not admin email');

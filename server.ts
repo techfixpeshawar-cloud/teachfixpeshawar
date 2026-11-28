@@ -1078,12 +1078,130 @@ function generateEmailFooterHtml(recipientEmail?: string) {
       TechFix On-Site Computer Support & Hardware Diagnostics
     </p>
     <p style="margin:0 0 6px 0; color:#94a3b8;">
-      University Town, Saddar & Hayatabad, Peshawar, Khyber Pakhtunkhwa, Pakistan • Helpline: +92 312 9876543
+      University Town, Saddar & Hayatabad, Peshawar, Khyber Pakhtunkhwa, Pakistan • Helpline: +92 327 5526107
     </p>
     <p style="margin:0; font-size:10px; color:#64748b;">
       Authentic transactional service notification${recipientEmail ? ` for ${recipientEmail}` : ''}. To guarantee delivery directly to your Primary Inbox, please mark this message as "Not Spam" or add this sender to your Google Contacts.
     </p>
   </div>
+  `;
+}
+
+// Branded HTML Email Generator
+// Customer auto-reply: sent to the CLIENT (never the admin) after a booking
+// or query is received. Says the request is in progress, asks the client to
+// wait, and echoes back their submitted Name / Problem / Location so they
+// can check we understood them.
+function generateCustomerAutoReplyHtml({
+  clientName,
+  clientEmail,
+  referenceId,
+  subject,
+  service,
+  message,
+  area,
+  phone
+}: {
+  clientName: string;
+  clientEmail?: string;
+  referenceId: string;
+  subject?: string;
+  service?: string;
+  message: string;
+  area?: string;
+  phone?: string;
+}) {
+  const esc = (v: string) => String(v || '').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const safeName = esc(clientName || 'Valued Customer');
+  const safeRef = esc(referenceId);
+  const safeSubject = esc(subject || service || 'Computer Service');
+  const safeService = esc(service || subject || 'Computer Service');
+  const safeArea = esc(area || 'Peshawar');
+  const safePhone = esc(phone || '');
+  const safeMessage = esc(message);
+  return `
+  <!DOCTYPE html>
+  <html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <title>We received your request - TechFix Peshawar</title>
+    <style type="text/css">
+      body, table, td, p, a { -webkit-text-size-adjust: 100%; -ms-text-size-adjust: 100%; }
+      table, td { mso-table-lspace: 0pt; mso-table-rspace: 0pt; }
+      @media only screen and (max-width: 600px) {
+        .email-card { width: 100% !important; max-width: 100% !important; border-radius: 0 !important; }
+        .email-pad { padding: 16px !important; }
+        .header-pad { padding: 20px 16px !important; }
+        .row-label { display: block !important; width: 100% !important; padding: 4px 0 2px 0 !important; font-size: 12px; color: #94a3b8 !important; }
+        .row-value { display: block !important; width: 100% !important; padding: 0 0 10px 0 !important; font-size: 14px !important; }
+        .btn-item { display: block !important; width: 100% !important; margin: 0 0 10px 0 !important; box-sizing: border-box !important; text-align: center !important; padding: 14px 20px !important; }
+      }
+    </style>
+  </head>
+  <body style="margin:0; padding:20px 0; background-color:#0b1120; font-family:-apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; color:#f1f5f9;">
+    <div class="email-card" style="max-width:600px; margin:0 auto; background-color:#0f172a; border-radius:16px; overflow:hidden; border:1px solid #1e293b; box-shadow:0 20px 25px -5px rgba(0, 0, 0, 0.5);">
+      <div class="header-pad" style="background: linear-gradient(135deg, #0284c7, #0f766e); padding: 28px 24px; text-align: center; border-bottom: 2px solid #38bdf8;">
+        <div style="display:inline-block; background-color:rgba(15, 23, 42, 0.7); color:#38bdf8; font-size:11px; font-weight:bold; letter-spacing:1.5px; text-transform:uppercase; padding:4px 12px; border-radius:9999px; margin-bottom:10px; border:1px solid rgba(56, 189, 248, 0.4);">
+          ✓ REQUEST RECEIVED
+        </div>
+        <h1 style="margin:0; font-size:22px; font-weight:800; color:#ffffff; letter-spacing:-0.5px;">
+          TechFix Peshawar • We've Got Your Request
+        </h1>
+        <p style="margin:6px 0 0 0; font-size:13px; color:#cbd5e1;">
+          Reliable On-Site Computer Support in Peshawar
+        </p>
+      </div>
+      <div class="email-pad" style="padding: 28px 24px;">
+        <p style="margin:0 0 16px 0; font-size:15px; color:#e2e8f0; line-height:1.6;">
+          Hello <strong>${safeName}</strong>,
+        </p>
+        <div style="background-color:rgba(56, 189, 248, 0.08); border:1px solid rgba(56, 189, 248, 0.35); border-radius:10px; padding:14px 16px; margin-bottom:20px; font-size:14px; line-height:1.6; color:#bae6fd;">
+          <strong>Your request is in progress.</strong> Please wait — we will respond as soon as possible.
+        </div>
+        <p style="margin:0 0 20px 0; font-size:14px; color:#94a3b8; line-height:1.6;">
+          Thank you for contacting TechFix Peshawar. We have received your request and our technician, <strong>Safiullah</strong>, will review it and get back to you shortly. Here is a copy of what you submitted, so you can check we understood you correctly:
+        </p>
+        <table style="width:100%; border-collapse:collapse; margin-bottom:20px; font-size:14px;">
+          <tbody>
+            <tr style="border-bottom:1px solid #1e293b;">
+              <td class="row-label" style="padding:10px 0; color:#94a3b8; width:140px;">Your Name:</td>
+              <td class="row-value" style="padding:10px 0; color:#f8fafc; font-weight:bold;">${safeName}</td>
+            </tr>
+            <tr style="border-bottom:1px solid #1e293b;">
+              <td class="row-label" style="padding:10px 0; color:#94a3b8;">Reference ID:</td>
+              <td class="row-value" style="padding:10px 0; color:#38bdf8; font-weight:bold; font-family:monospace;">${safeRef}</td>
+            </tr>
+            <tr style="border-bottom:1px solid #1e293b;">
+              <td class="row-label" style="padding:10px 0; color:#94a3b8;">Service / Topic:</td>
+              <td class="row-value" style="padding:10px 0; color:#fbbf24; font-weight:bold;">${safeService}</td>
+            </tr>
+            <tr>
+              <td class="row-label" style="padding:10px 0; color:#94a3b8;">Location / Area:</td>
+              <td class="row-value" style="padding:10px 0; color:#f1f5f9; font-weight:bold;">${safeArea} (Peshawar)</td>
+            </tr>
+          </tbody>
+        </table>
+        <div style="background-color:#1e293b; border-radius:10px; padding:14px 16px; margin-bottom:24px; border:1px solid #334155;">
+          <div style="font-size:11px; font-weight:bold; color:#94a3b8; text-transform:uppercase; margin-bottom:6px;">
+            Your Problem / Message
+          </div>
+          <div style="font-size:13px; color:#e2e8f0; line-height:1.5; white-space:pre-wrap;">${safeMessage}</div>
+        </div>
+        <div style="background-color:rgba(14, 165, 233, 0.08); border:1px solid rgba(14, 165, 233, 0.3); border-radius:10px; padding:14px 16px; margin-bottom:24px; font-size:13px; line-height:1.6; color:#bae6fd;">
+          <strong>What happens next?</strong> Safiullah will call or WhatsApp you at <strong>${safePhone || 'your phone number'}</strong> to discuss the problem and confirm a visit. If you need us sooner, message us on WhatsApp any time.
+        </div>
+        <div style="text-align:center; padding-top:6px;">
+          <a class="btn-item" href="https://wa.me/923275526107?text=${encodeURIComponent(`Hello Safiullah! I submitted a request (${safeRef}) — ${safeSubject}.`)}" style="display:inline-block; background-color:#059669; color:#ffffff; text-decoration:none; padding:12px 24px; font-weight:700; border-radius:10px; font-size:14px; box-shadow:0 4px 14px rgba(5, 150, 105, 0.4);">
+            💬 Chat with Us on WhatsApp (0327 5526107)
+          </a>
+        </div>
+      </div>
+      ${generateEmailFooterHtml(clientEmail)}
+    </div>
+  </body>
+  </html>
   `;
 }
 
@@ -3343,6 +3461,10 @@ ${waReplyLink}
   }
 
   // 2. Automated Confirmation Email directly to the Customer (if customer provided an email address)
+  // The send result is captured honestly: a failed send must not be logged
+  // as dispatched, and the API response reports it so the form can tell the
+  // customer whether the confirmation email actually went out.
+  let customerEmailResult: { sent: boolean; status: string; provider?: string; error?: string } = { sent: false, status: 'no-email-provided' };
   if (newBooking.email && newBooking.email.includes('@')) {
     const customerConfirmationHtml = `
     <!DOCTYPE html>
@@ -3394,6 +3516,11 @@ ${waReplyLink}
           <p style="margin:0 0 20px 0; font-size:14px; color:#94a3b8; line-height:1.6;">
             Thank you for booking with TechFix Peshawar! We have successfully received your on-site service request. Our head technician, <strong>Safiullah</strong>, has been alerted and will contact you shortly to review the issue and confirm our technician's arrival time.
           </p>
+
+          <!-- In progress notice: the client asked for this wording -->
+          <div style="background-color:rgba(56, 189, 248, 0.08); border:1px solid rgba(56, 189, 248, 0.35); border-radius:10px; padding:14px 16px; margin-bottom:20px; font-size:14px; line-height:1.6; color:#bae6fd;">
+            <strong>Your request is in progress.</strong> Please wait — we will respond as soon as possible.
+          </div>
 
           <!-- Tracking Badge -->
           <div style="background-color:#1e293b; border-radius:12px; padding:16px; margin-bottom:20px; border-left:4px solid #38bdf8;">
@@ -3476,6 +3603,8 @@ Tracking ID: ${newBooking.id}
 Hello ${newBooking.fullName},
 We have received your service request for: ${newBooking.serviceRequired}.
 
+Your request is in progress — please wait, we will respond as soon as possible.
+
 Details:
 - Device: ${newBooking.deviceType} ${newBooking.computerBrandModel || ''}
 - Area: ${newBooking.area} (Peshawar)
@@ -3489,14 +3618,25 @@ Helpline / WhatsApp: +92 327 5526107
 
     // Automated Customer Confirmation Email
     try {
-      await dispatchEmail({
+      const custMailRes = await dispatchEmail({
         to: newBooking.email,
         subject: `We Received Your Service Inquiry — TechFix Peshawar (Ref #${newBooking.id})`,
         html: customerConfirmationHtml,
         text: customerConfirmationText
       });
-      console.log(`[BOOKING CREATED] Automated confirmation email dispatched to customer: ${newBooking.email}`);
+      customerEmailResult = {
+        sent: custMailRes.delivered === true,
+        status: custMailRes.status,
+        provider: custMailRes.provider,
+        ...(custMailRes.error ? { error: custMailRes.error } : {})
+      };
+      if (customerEmailResult.sent) {
+        console.log(`[BOOKING CREATED] Automated confirmation email sent to customer ${newBooking.email} via ${custMailRes.provider}`);
+      } else {
+        console.warn(`[BOOKING CREATED] Automated confirmation email NOT delivered to ${newBooking.email} (${custMailRes.status}${custMailRes.error ? `: ${custMailRes.error}` : ''})`);
+      }
     } catch (custMailErr) {
+      customerEmailResult = { sent: false, status: 'failed', error: custMailErr instanceof Error ? custMailErr.message : String(custMailErr) };
       console.error(`[BOOKING CREATED] Automated customer email error:`, custMailErr);
     }
   }
@@ -3518,7 +3658,10 @@ Helpline / WhatsApp: +92 327 5526107
   res.status(201).json({
     success: true,
     booking: newBooking,
-    message: "Your request has been received. We will contact you to discuss the problem and confirm an appointment."
+    confirmationEmail: customerEmailResult,
+    message: customerEmailResult.sent
+      ? `Your request has been received. A confirmation email is on its way to ${newBooking.email} — your request is in progress and we will respond as soon as possible.`
+      : "Your request has been received. We will contact you to discuss the problem and confirm an appointment."
   });
 });
 
@@ -3759,6 +3902,70 @@ async function handleInquirySubmission(req: express.Request, res: express.Respon
     newInquiry.emailNotificationError = emailResult.error;
   }
 
+  // Customer auto-reply: "your request is in progress, please wait, we will
+  // respond as soon as possible" + echo of the submitted Name / Problem /
+  // Location. Sent ONLY when the client gave an email address, through the
+  // same dual-engine (SMTP+Resend) sender as the admin email. A failure
+  // here never fails the inquiry itself — it is recorded honestly on the
+  // record and reported in the response instead. This is separate from the
+  // admin notification above (which still goes only to the admin); there is
+  // no double-send to the admin.
+  let customerReply: { sent: boolean; status: string; provider?: string; error?: string } = { sent: false, status: 'no-email-provided' };
+  if (cleanEmail) {
+    try {
+      const replyResult = await sendNotificationEmail({
+        to: cleanEmail,
+        subject: `Your TechFix request is in progress — Ref #${newInquiry.id}`,
+        html: generateCustomerAutoReplyHtml({
+          clientName: newInquiry.fullName,
+          clientEmail: cleanEmail,
+          referenceId: newInquiry.id,
+          subject: newInquiry.subject,
+          service: newInquiry.service,
+          message: newInquiry.message,
+          area: newInquiry.area,
+          phone: newInquiry.phone
+        }),
+        text: [
+          `TechFix Peshawar • We received your request (Ref #${newInquiry.id})`,
+          ``,
+          `Hello ${newInquiry.fullName},`,
+          `Your request is in progress — please wait, we will respond as soon as possible.`,
+          ``,
+          `What you submitted:`,
+          `- Name: ${newInquiry.fullName}`,
+          `- Service / Topic: ${newInquiry.service}`,
+          `- Location / Area: ${newInquiry.area} (Peshawar)`,
+          `- Problem / Message: ${newInquiry.message}`,
+          ``,
+          `Our technician (Safiullah) will contact you at ${newInquiry.phone} shortly to confirm.`,
+          `Helpline / WhatsApp: +92 327 5526107`
+        ].join('\n')
+      });
+      customerReply = {
+        sent: replyResult.status === 'sent',
+        status: replyResult.status,
+        provider: replyResult.provider,
+        ...(replyResult.error ? { error: replyResult.error } : {})
+      };
+      if (customerReply.sent) {
+        console.log(`[INQUIRY] Customer auto-reply sent to ${cleanEmail} via ${replyResult.provider}`);
+      } else {
+        console.warn(`[INQUIRY] Customer auto-reply NOT delivered to ${cleanEmail} (${replyResult.status}${replyResult.error ? `: ${replyResult.error}` : ''})`);
+      }
+    } catch (replyErr) {
+      customerReply = { sent: false, status: 'failed', error: replyErr instanceof Error ? replyErr.message : String(replyErr) };
+      console.error(`[INQUIRY] Customer auto-reply error:`, replyErr);
+    }
+  }
+  newInquiry.customerReplyStatus = customerReply.status;
+  newInquiry.customerReplySentTo = cleanEmail || '';
+  newInquiry.customerReplySentAt = new Date().toISOString();
+  newInquiry.customerReplyProvider = customerReply.provider || '';
+  if (customerReply.error) {
+    newInquiry.customerReplyError = customerReply.error;
+  }
+
   // Persist into database
   if (!Array.isArray(db.inquiries)) {
     db.inquiries = [];
@@ -3803,9 +4010,16 @@ async function handleInquirySubmission(req: express.Request, res: express.Respon
     success: true,
     inquiry: newInquiry,
     delivery: emailResult,
+    customerReply,
     message: emailResult.status === 'sent'
-      ? `Thank you! Your inquiry has been received and emailed to the site administrator at ${emailResult.sentTo}.`
-      : `Thank you! Your inquiry has been recorded and received. We will contact you shortly.`
+      ? `Thank you! Your inquiry has been received and emailed to the site administrator at ${emailResult.sentTo}.` + (customerReply.sent
+        ? ` A confirmation email is also on its way to ${cleanEmail} — your request is in progress and we will respond as soon as possible.`
+        : cleanEmail
+          ? ` We could not send a confirmation email to ${cleanEmail} right now, but your inquiry is saved and we will still contact you on WhatsApp/phone.`
+          : '')
+      : `Thank you! Your inquiry has been recorded and received. We will contact you shortly.` + (customerReply.sent
+        ? ` A confirmation email is on its way to ${cleanEmail}.`
+        : '')
   });
 }
 

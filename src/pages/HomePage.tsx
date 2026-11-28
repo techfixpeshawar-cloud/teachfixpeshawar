@@ -41,6 +41,7 @@ interface HomePageProps {
   serviceAreas?: string[];
   websiteContent?: WebsiteContent;
   servicesLoaded?: boolean;
+  faqsLoaded?: boolean;
   onNavigate: (page: string, params?: any) => void;
 }
 
@@ -52,6 +53,7 @@ export function HomePage({
   serviceAreas = fallbackServiceAreas,
   websiteContent,
   servicesLoaded = true,
+  faqsLoaded = true,
   onNavigate 
 }: HomePageProps) {
   const whatsappUrl = getWhatsAppLink(
@@ -284,6 +286,7 @@ export function HomePage({
       <FAQSection
         faqs={faqs}
         whatsappNumber={settings.whatsappNumber}
+        loading={!faqsLoaded}
       />
 
       {/* 15. FAST DIRECT ON-SITE BOOKING FORM */}
@@ -301,6 +304,7 @@ export function HomePage({
             services={services}
             serviceAreas={serviceAreas}
             whatsappNumber={settings.whatsappNumber}
+            servicesLoaded={servicesLoaded}
             onSuccessSubmitted={(_b) => onNavigate('track-request')}
           />
         </div>
