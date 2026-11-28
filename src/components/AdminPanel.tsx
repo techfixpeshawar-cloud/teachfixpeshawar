@@ -620,12 +620,12 @@ export function AdminPanel({
         {/* Mobile Navigation Drawer */}
         {isMobileNavOpen && (
           <div className="lg:hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex">
-            <div className="w-64 bg-slate-950 p-4 space-y-2 border-r border-slate-800 flex flex-col justify-between">
-              <div className="space-y-1">
-                <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-2">
-                  <span className="font-bold text-white text-sm font-mono">CMS Menu</span>
-                  <button onClick={() => setIsMobileNavOpen(false)} className="text-slate-400 hover:text-white">✕</button>
-                </div>
+            <div className="w-64 max-w-[85vw] h-dvh bg-slate-950 border-r border-slate-800 flex flex-col">
+              <div className="flex items-center justify-between px-4 pt-4 pb-3 border-b border-slate-800 shrink-0">
+                <span className="font-bold text-white text-sm font-mono">CMS Menu</span>
+                <button onClick={() => setIsMobileNavOpen(false)} className="text-slate-400 hover:text-white" aria-label="Close menu">✕</button>
+              </div>
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain space-y-1 px-4 py-2">
 
                 <button onClick={() => handleTabChange('dashboard')} className="w-full text-left p-2 rounded text-xs text-slate-300 hover:bg-slate-900">Dashboard</button>
                 <button onClick={() => handleTabChange('website')} className="w-full text-left p-2 rounded text-xs text-slate-300 hover:bg-slate-900">Website Config</button>
@@ -702,7 +702,9 @@ export function AdminPanel({
                 <button onClick={() => handleTabChange('settings')} className="w-full text-left p-2 rounded text-xs text-slate-300 hover:bg-slate-900">Settings</button>
               </div>
 
-              <button onClick={handleLogout} className="w-full p-2 text-xs text-red-400 text-left">Logout</button>
+              <div className="px-4 py-3 border-t border-slate-800 shrink-0">
+                <button onClick={handleLogout} className="w-full p-2 text-xs text-red-400 text-left">Logout</button>
+              </div>
             </div>
             <div className="flex-1" onClick={() => setIsMobileNavOpen(false)} />
           </div>
