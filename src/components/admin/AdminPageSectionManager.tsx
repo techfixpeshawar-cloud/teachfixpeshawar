@@ -865,7 +865,7 @@ export function AdminPageSectionManager({
 
               {/* Pricing tier fields */}
               {currentTab.collectionKey === 'pricingTiers' && (
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-xs font-mono text-slate-400 mb-1">Rate / PC (Rs.)</label>
                     <input

@@ -1031,7 +1031,7 @@ export function AdminInquiries({ inquiries, onRefresh }: AdminInquiriesProps) {
             {/* Status Selector */}
             <div className="space-y-1.5 pt-2">
               <label className="text-xs font-mono text-slate-400 block">LEAD WORKFLOW STATUS</label>
-              <div className="grid grid-cols-4 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {(['NEW', 'CONTACTED', 'CONVERTED', 'ARCHIVED'] as const).map((st) => (
                   <button
                     key={st}
