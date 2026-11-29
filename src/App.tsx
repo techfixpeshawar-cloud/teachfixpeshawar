@@ -5,7 +5,7 @@
  */
 
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
-import { lazy, Suspense } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { DataProvider, useData } from './context/DataContext';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
@@ -214,10 +214,82 @@ function AdminPageWrapper() {
   );
 }
 
+// ─── SEO: per-route title / description / canonical ──────────────────────────
+// Single-page app: without this, every route shares the index.html title and
+// Google sees all pages as identical. This keeps the title, description and
+// canonical URL in sync with the current route.
+const SITE_URL = 'https://teachfixpeshawar.vercel.app';
+const ROUTE_SEO: Record<string, { title: string; description: string }> = {
+  '/': {
+    title: 'Peshawar On-Site Computer Support | Windows & PC Troubleshooting',
+    description: 'Professional on-site computer support, Windows setup, SSD upgrades, BSOD troubleshooting, and data recovery assistance delivered at your home or office in Peshawar.',
+  },
+  '/services': {
+    title: 'Computer Repair Services in Peshawar | TechFix On-Site',
+    description: 'Windows installation, SSD upgrades, BSOD repair, data recovery, slow PC and thermal repair — on-site computer services across Peshawar from Rs. 500.',
+  },
+  '/how-it-works': {
+    title: 'How It Works | On-Site Computer Repair in Peshawar — TechFix',
+    description: 'Book online, we come to your home, hostel or office, and fix your computer in front of you. See how a TechFix on-site visit works.',
+  },
+  '/why-on-site': {
+    title: 'Why On-Site Computer Repair? | TechFix Peshawar',
+    description: 'No need to carry your PC to a shop. TechFix repairs your computer at your place in Peshawar — live, in front of you, with full data privacy.',
+  },
+  '/who-we-serve': {
+    title: 'Who We Serve | Students, Homes & Offices — TechFix Peshawar',
+    description: 'On-site computer support for university students, home users, offices, schools, academies and call centers across Peshawar.',
+  },
+  '/bulk-windows': {
+    title: 'Bulk Windows Installation for Offices & Labs | TechFix Peshawar',
+    description: 'Windows deployment for 5–50+ PCs — offices, schools, academies and computer labs in Peshawar. One visit, every PC set up.',
+  },
+  '/technician': {
+    title: 'Meet Safiullah — Your On-Site Computer Technician in Peshawar | TechFix',
+    description: 'Safiullah, TechFix lead technician — 5+ years of on-site computer repair in Peshawar, Windows setup, SSD upgrades and data recovery.',
+  },
+  '/problems-solutions': {
+    title: 'Computer Problems & Solutions | TechFix Peshawar',
+    description: 'Blue screen, slow PC, CMD not opening, forgotten password, Windows not booting, data loss — find the fix, or book an on-site visit in Peshawar.',
+  },
+  '/faq': {
+    title: 'FAQs | Computer Repair in Peshawar — TechFix',
+    description: 'Prices, areas, timing and booking questions about TechFix on-site computer repair in Peshawar, answered.',
+  },
+  '/contact': {
+    title: 'Contact TechFix Peshawar | Book an On-Site Computer Repair',
+    description: 'Book an on-site computer repair in Peshawar. Call or WhatsApp +92 327 5526107, Mon–Sat 9:00 AM–8:30 PM.',
+  },
+  '/track-request': {
+    title: 'Track Your Repair Request | TechFix Peshawar',
+    description: 'Check the status of your TechFix repair request in Peshawar.',
+  },
+};
+
+function SeoManager() {
+  const { pathname } = useLocation();
+  useEffect(() => {
+    const seo = ROUTE_SEO[pathname] ?? ROUTE_SEO['/'];
+    document.title = seo.title;
+    const desc = document.querySelector('meta[name="description"]');
+    if (desc) desc.setAttribute('content', seo.description);
+    let canonical = document.querySelector('link[rel="canonical"]') as HTMLLinkElement | null;
+    if (!canonical) {
+      canonical = document.createElement('link');
+      canonical.rel = 'canonical';
+      document.head.appendChild(canonical);
+    }
+    canonical.href = `${SITE_URL}${pathname === '/' ? '/' : pathname}`;
+  }, [pathname]);
+  return null;
+}
+
 // ─── Router ───────────────────────────────────────────────────────────────────
 
 function AppRoutes() {
   return (
+    <>
+      <SeoManager />
     <Routes>
       <Route path="/" element={<AppShell><HomePageWrapper /></AppShell>} />
       <Route path="/services" element={<AppShell><ServicesPageWrapper /></AppShell>} />
@@ -234,6 +306,7 @@ function AppRoutes() {
       <Route path="/techfixpeshawar007007/admin" element={<AdminPageWrapper />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </>
   );
 }
 

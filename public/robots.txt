@@ -1,0 +1,6 @@
+User-agent: *
+Allow: /
+Disallow: /techfixpeshawar007007/
+Disallow: /api/
+
+Sitemap: https://teachfixpeshawar.vercel.app/sitemap.xml
