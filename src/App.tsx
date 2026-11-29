@@ -226,7 +226,7 @@ const ROUTE_SEO: Record<string, { title: string; description: string }> = {
   },
   '/services': {
     title: 'Computer Repair Services in Peshawar | TechFix On-Site',
-    description: 'Windows installation, SSD upgrades, BSOD repair, data recovery, slow PC and thermal repair — on-site computer services across Peshawar from Rs. 500.',
+    description: 'Windows installation, SSD upgrades, BSOD repair, data recovery, slow PC repair — on-site computer services across Peshawar from Rs. 500.',
   },
   '/how-it-works': {
     title: 'How It Works | On-Site Computer Repair in Peshawar — TechFix',

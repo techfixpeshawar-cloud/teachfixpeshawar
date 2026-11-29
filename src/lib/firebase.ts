@@ -186,29 +186,6 @@ export const initialMockServices: ServiceItem[] = [
     ],
   },
   {
-    id: 'srv-slow-computer',
-    key: 'slow-computer',
-    title: 'Slow Computer & Thermal Overhaul',
-    shortDesc:
-      'In-depth diagnostic to eliminate bottlenecks, startup bloat, malware, and thermal throttling.',
-    fullDesc:
-      'Why is your computer crawling? We inspect hardware bottlenecks, analyze storage read/write performance, eliminate background resource hogs, check for stealth malware, and clean out dust/thermal barriers.',
-    priceStarting: 'From Rs. 1,200',
-    priceNote: 'Transparent diagnosis: if an SSD is needed, we inform you honestly',
-    turnaround: '45 – 60 mins',
-    icon: 'Gauge',
-    status: 'active',
-    order: 6,
-    workflow: [
-      '1. Check Storage Health & Real Read/Write Speed',
-      '2. RAM Capacity vs. Workload Pagefile Stress',
-      '3. Startup Background Tasks & Services Optimization',
-      '4. Thermal Throttling & Fan RPM Verification',
-      '5. Malware & Unwanted Browser Extension Removal',
-      '6. Final Performance Benchmark Report',
-    ],
-  },
-  {
     id: 'srv-software-drivers',
     key: 'software-setup',
     title: 'Software, Drivers & Printer Configuration',

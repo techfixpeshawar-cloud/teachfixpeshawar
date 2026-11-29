@@ -29,8 +29,8 @@ export function ProblemSelector({ onSelectProblem }: ProblemSelectorProps) {
       id: 'p2',
       title: 'COMPUTER IS SLOW',
       symptom: 'Takes 5+ minutes to boot, freezes opening browsers, high disk/CPU usage at 100%.',
-      serviceKey: 'slow-computer',
-      serviceName: 'Slow Computer & Thermal Overhaul',
+      serviceKey: 'os-migration',
+      serviceName: 'Make Your Old Computer Feel Faster (HDD → SSD)',
       icon: Gauge,
       badgeColor: 'text-yellow-400 bg-yellow-500/10 border-yellow-500/20'
     },

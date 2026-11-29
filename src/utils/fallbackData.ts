@@ -327,14 +327,6 @@ export const fallbackProblemCategories: ProblemCategory[] = [
     serviceName: "Fast Windows Installation & Setup",
     badgeColor: "emerald"
   },
-  {
-    id: "pc-6",
-    title: "Overheating & Loud Fan Noise",
-    symptom: "Laptop burning hot to touch, fan loud and spinning constantly, shut down under load.",
-    serviceKey: "slow-computer",
-    serviceName: "Slow Computer & Thermal Overhaul",
-    badgeColor: "orange"
-  }
 ];
 
 export const fallbackServiceAreas: string[] = [

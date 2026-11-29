@@ -79,7 +79,7 @@ export function ServicesPage({ services, settings, servicesLoaded = true, pageSe
   // filter returned 0 services and several filters matched nothing.
   const CATEGORY_KEYS: Record<string, string[]> = {
     os: ['windows-installation', 'windows-repair', 'os-migration', 'software-setup'],
-    hardware: ['os-migration', 'slow-computer'],
+    hardware: ['os-migration'],
     diagnostics: ['data-recovery', 'blue-screen', 'account-access'],
     commercial: ['bulk-windows'],
   };
